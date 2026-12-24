@@ -113,10 +113,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            src-tauri/target/release/bundle/**/*.AppImage
-            src-tauri/target/release/bundle/**/*.exe
-            src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/appimage/negrGram_*.AppImage
+            src-tauri/target/release/bundle/nsis/negrGram_*-setup.exe
+            src-tauri/target/release/bundle/msi/negrGram_*.msi
+            src-tauri/target/release/bundle/dmg/negrGram_*.dmg
   publish:
     permissions:
       contents: write
