@@ -54,7 +54,7 @@ const { chromium } = require("playwright");
         msg("Да, до встречи!", 6),
       ];
       window.__TAURI_INTERNALS__ = {
-        convertFileSrc: (x) => "/logo.png",
+        convertFileSrc: (x) => (x.startsWith("blob:") ? x : "/logo.png"),
         metadata: {
           currentWindow: { label: "main" },
           currentWebview: { label: "main" },
@@ -427,6 +427,58 @@ const { chromium } = require("playwright");
     await p.waitForFunction(() => window.saved.op === "jpg");
     await p.keyboard.press("Escape");
     await p.locator(".error").click();
+    await p.evaluate(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 100;
+      const context = canvas.getContext("2d");
+      const stream = canvas.captureStream(10);
+      const recorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+      const clip = new Promise(
+        (resolve) => (recorder.ondataavailable = (e) => resolve(e.data)),
+      );
+      recorder.start();
+      for (let i = 0; i < 12; i++) {
+        context.fillStyle = i % 2 ? "navy" : "purple";
+        context.fillRect(0, 0, 100, 100);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      recorder.stop();
+      const path = URL.createObjectURL(await clip);
+      stream.getTracks().forEach((t) => t.stop());
+      window.push({
+        "@type": "updateNewMessage",
+        message: {
+          chat_id: 112,
+          id: 10,
+          date: 1768180001,
+          content: {
+            "@type": "messageVideoNote",
+            video_note: {
+              duration: 1,
+              video: {
+                id: 10,
+                local: { path, is_downloading_completed: true },
+              },
+            },
+          },
+        },
+      });
+    });
+    await p.locator(".circle").waitFor();
+    await p.locator(".player").getByText("1×", { exact: true }).click();
+    await p.locator(".player").getByText("1.5×", { exact: true }).click();
+    await p.locator(".player").getByText("2×", { exact: true }).waitFor();
+    await p.getByTitle("Воспроизвести").click();
+    await p.waitForFunction(
+      () => document.querySelector(".circle").currentTime > 0,
+    );
+    if (
+      await p.evaluate(() =>
+        window.logs.some(([k]) => k === "openMessageContent"),
+      )
+    )
+      throw Error("Ghost playback");
+    console.log("video note, speed and ghost playback passed");
     await p.getByText("Настройки", { exact: true }).click();
     await p.getByText("Экспорт JSON", { exact: true }).click();
     await p.waitForFunction(
@@ -484,6 +536,31 @@ const { chromium } = require("playwright");
     );
     const cdp = await p.context().newCDPSession(p);
     await p.evaluate(() => (window.stress = true));
+    await p.locator(".row").nth(1).click();
+    await p.waitForFunction(
+      () => document.querySelector(".feed")?.scrollTop > 60000,
+    );
+    await p.evaluate(() => {
+      const feed = document.querySelector(".feed");
+      feed.scrollTop = feed.scrollHeight / 2;
+    });
+    await p.locator(".down b").getByText("3", { exact: true }).waitFor();
+    await p.locator(".row").first().click();
+    await p.locator(".row").nth(1).click();
+    await p.waitForFunction(() => {
+      const feed = document.querySelector(".feed");
+      return (
+        feed &&
+        feed.scrollTop / feed.scrollHeight > 0.4 &&
+        feed.scrollTop / feed.scrollHeight < 0.6
+      );
+    });
+    await p.locator(".down").click();
+    await p.waitForFunction(() => {
+      const feed = document.querySelector(".feed");
+      return feed.scrollTop / feed.scrollHeight > 0.95;
+    });
+    console.log("scroll restoration and unread badge passed");
     for (let n = 0; n < 6; n++) {
       await p.evaluate(async () => {
         const tick = () => new Promise((r) => requestAnimationFrame(r));

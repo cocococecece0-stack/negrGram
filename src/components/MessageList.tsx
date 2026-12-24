@@ -17,6 +17,7 @@ import {
   AlertCircle,
 } from "lucide-react";
 import {
+  read,
   positions,
   transfer,
   TD,
@@ -370,6 +371,8 @@ export default function MessageList() {
         <GoDown
           go={() => {
             v.scrollToIndex(messages.length - 1, { align: "end" });
+            const latest = [...messages].reverse().find((m) => !m.deleted_at);
+            if (latest) read(latest);
             positions.delete(chat_id);
             bottom.current = true;
             showDown(false);

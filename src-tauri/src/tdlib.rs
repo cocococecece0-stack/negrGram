@@ -231,8 +231,12 @@ pub fn run(
                     if let (Some(params), Ok(entry)) = (credentials.take(), &api) {
                         let _ = entry.set_password(&params.to_string());
                     }
-                }
-                if ready {
+                    // TDLib defaults to zero notification groups, which disables updates.
+                    push(
+                        json!({"@type":"setOption","name":"notification_group_count_max","value":{"@type":"optionValueInteger","value":25}}),
+                        &s,
+                        false,
+                    );
                     push(online(&s), &s, false)
                 }
             }
@@ -371,6 +375,6 @@ fn notify(v: &Json) -> bool {
 fn muted() {
     let mut v = json!({"notification_sound_id":0,"added_notifications":[{"type":{"@type":"notificationTypeNewMessage"}}]});
     assert!(!notify(&v));
-    v["notification_sound_id"] = json!(-1);
+    v["notification_sound_id"] = json!("-1");
     assert!(notify(&v));
 }
