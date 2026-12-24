@@ -1,3 +1,4 @@
+import { SecuritySettings } from "./DesktopTools";
 import { td, update, useAppStore as useApp } from "../store/useAppStore";
 export default function SettingsModal() {
   const vault = useApp((x) => x.vault);
@@ -55,6 +56,7 @@ export default function SettingsModal() {
       >
         Очистить локальный архив удалённых
       </button>
+      <SecuritySettings />
     </>
   );
 }

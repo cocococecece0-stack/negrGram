@@ -16,6 +16,8 @@ CREATE INDEX IF NOT EXISTS versions ON message_history(chat,id);")?;
 fn attachment(c: &Json) -> Option<&Json> {
     match kind(c) {
         "messagePhoto" => Some(&c["photo"]["sizes"].as_array()?.last()?["photo"]),
+        "messageVideo" => Some(&c["video"]["video"]),
+        "messageVideoNote" => Some(&c["video_note"]["video"]),
         "messageDocument" => Some(&c["document"]["document"]),
         "messageVoiceNote" => Some(&c["voice_note"]["voice"]),
         _ => None,
@@ -152,15 +154,12 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
                 {
                     preserve(&t, &v["file"])?
                 }
-                "clear" if !unlocked => {
+                "clear" | "timeline" if !unlocked => {
                     app.emit("failure", "Архив заблокирован")?;
                     continue;
                 }
-                "clear" => {
-                    t.execute("DELETE FROM attachments", [])?;
-                    t.execute("DELETE FROM media", [])?;
-                    t.execute_batch("DELETE FROM message_history; DELETE FROM messages;")?;
-                }
+                "clear" => clear(&t)?,
+                "timeline" => v["items"] = json!(timeline(&t, &v)?),
                 "archive" | "history" => {
                     if !unlocked {
                         continue;
@@ -229,6 +228,9 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
             out.push(v)
         }
         t.commit()?;
+        if out.iter().any(|v| kind(v) == "clear") {
+            db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
+        }
         for v in out {
             app.emit("td", v)?;
         }
@@ -277,5 +279,100 @@ fn settings_roundtrip() -> Result<()> {
         serde_json::from_slice::<Json>(&std::fs::read(d.path().join("negrgram_settings.json"))?)?,
         s
     );
+    Ok(())
+}
+fn clear(db: &Connection) -> Result<()> {
+    db.execute_batch("DELETE FROM attachments;DELETE FROM media;DELETE FROM message_history;DELETE FROM messages;")?;
+    Ok(())
+}
+fn timeline(db: &Connection, q: &Json) -> Result<Vec<Json>> {
+    let mut st = db.prepare(
+        "SELECT chat,id,at,event,data FROM (
+ SELECT chat,id,deleted_at at,'deleted' event,data,rowid seq FROM messages WHERE is_deleted=1
+ UNION ALL SELECT chat,id,at,'edited',data,rowid FROM message_history)
+ WHERE (?1=0 OR chat=?1) AND (?2='' OR event=?2)
+ ORDER BY at DESC,seq DESC,event DESC",
+    )?;
+    let mut rows = st.query(params![
+        id(&q["chat_id"]),
+        q["event"].as_str().unwrap_or("")
+    ])?;
+    let needle = q["query"].as_str().unwrap_or("").to_lowercase();
+    let mut skip = id(&q["offset"]);
+    let mut result = vec![];
+    let mut decode = db.prepare("SELECT unseal(?1)")?;
+    while let Some(row) = rows.next()? {
+        let data: String = decode.query_row([row.get::<_, Vec<u8>>(4)?], |r| r.get(0))?;
+        let v: Json = serde_json::from_str(&data)?;
+        let event: String = row.get(3)?;
+        let content = if event == "edited" { &v } else { &v["content"] };
+        if !needle.is_empty()
+            && ![
+                &content["text"]["text"],
+                &content["caption"]["text"],
+                &content["document"]["file_name"],
+            ]
+            .iter()
+            .any(|x| {
+                x.as_str()
+                    .is_some_and(|t| t.to_lowercase().contains(&needle))
+            })
+        {
+            continue;
+        }
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        result.push(json!({"chat_id":row.get::<_,i64>(0)?,"id":row.get::<_,i64>(1)?,"at":row.get::<_,i64>(2)?,"event":event,"content":content}));
+        if result.len() == 51 {
+            break;
+        }
+    }
+    Ok(result)
+}
+#[test]
+fn timeline_encrypted_filters_and_clear() -> Result<()> {
+    use aes_gcm::KeyInit;
+    let d = tempfile::tempdir()?;
+    let db = Connection::open(d.path().join("archive.sqlite"))?;
+    init(&db)?;
+    super::vault::bind(&db, aes_gcm::Aes256Gcm::new_from_slice(&[5; 32]).unwrap())?;
+    cache(
+        &db,
+        &json!({"chat_id":-4,"id":7,"content":{"text":{"text":"Привет"}}}),
+    )?;
+    change(
+        &db,
+        &json!({"@type":"updateMessageContent","chat_id":-4,"message_id":7,"new_content":{"text":{"text":"private"}}}),
+    )?;
+    change(
+        &db,
+        &json!({"@type":"updateDeleteMessages","chat_id":-4,"message_ids":[7],"is_permanent":true}),
+    )?;
+    assert_eq!(timeline(&db, &json!({}))?.len(), 2);
+    assert_eq!(
+        timeline(
+            &db,
+            &json!({"query":"ПРИВЕТ","event":"edited","chat_id":-4})
+        )?
+        .len(),
+        1
+    );
+    assert!(timeline(&db, &json!({"event":"deleted","chat_id":3}))?.is_empty());
+    assert_eq!(
+        timeline(&db, &json!({"query":"private","event":"deleted"}))?.len(),
+        1
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT typeof(data)='blob' AND instr(data,'private')=0 FROM messages",
+            [],
+            |r| r.get::<_, bool>(0)
+        )?,
+        true
+    );
+    clear(&db)?;
+    assert!(timeline(&db, &json!({}))?.is_empty());
     Ok(())
 }

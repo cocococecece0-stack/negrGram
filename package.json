@@ -1,13 +1,14 @@
 {
   "name": "negrgram",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "prepare": "node prepare.mjs"
+    "prepare": "node prepare.mjs",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.15.4",
@@ -30,6 +31,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
-    "playwright": "^1.62.1"
+    "playwright": "^1.62.1",
+    "vitest": "^3.2.7"
   }
 }

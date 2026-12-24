@@ -1,13 +1,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod models;
+mod security;
 mod storage;
 mod tdlib;
+mod transfer;
 mod vault;
 use models::*;
 use std::sync::{mpsc, Mutex};
 use tauri::{Emitter, Manager};
 #[tauri::command]
-fn request(client: tauri::State<Client>, q: Json) -> Result<(), String> {
+fn request(app: tauri::AppHandle, client: tauri::State<Client>, q: Json) -> Result<(), String> {
+    let guard = app.state::<security::Guard>();
+    let mut g = guard.lock().unwrap();
+    g.check()?;
+    if kind(&q) == "switch" {
+        g.switch(u8::try_from(id(&q["slot"])).map_err(|e| e.to_string())?)?;
+        return client
+            .0
+            .send(serde_json::json!({"@type":"close"}))
+            .map_err(|e| e.to_string());
+    }
     if kind(&q) == "sendMessage"
         && (kind(&q["input_message_content"]) != "inputMessageText"
             || q["input_message_content"]["text"]["text"]
@@ -23,7 +35,12 @@ fn start(
     app: tauri::AppHandle,
     rx: tauri::State<Mutex<Option<mpsc::Receiver<Json>>>>,
 ) -> Result<Json, String> {
-    let root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+    let root = {
+        let guard = app.state::<security::Guard>();
+        let g = guard.lock().unwrap();
+        g.check()?;
+        g.root.clone()
+    };
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let settings: Json = std::fs::read(root.join("negrgram_settings.json"))
         .ok()
@@ -66,14 +83,59 @@ fn glass(window: tauri::WebviewWindow, enabled: bool, radius: f64) {
     }
     let _ = (window, enabled, radius);
 }
-#[tauri::command]
-fn configured() -> bool {
-    option_env!("TG_API_ID").is_some() && option_env!("TG_API_HASH").is_some()
+fn show(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+fn quit(app: &tauri::AppHandle) {
+    if app
+        .state::<Mutex<Option<mpsc::Receiver<Json>>>>()
+        .lock()
+        .unwrap()
+        .is_some()
+    {
+        app.exit(0);
+        return;
+    }
+    let _ = app
+        .state::<Client>()
+        .0
+        .send(serde_json::json!({"@type":"close"}));
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(6));
+        handle.exit(0);
+    });
 }
 fn main() {
     let (tx, rx) = mpsc::channel();
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
+            let gate = security::Gate::new(app.path().app_local_data_dir()?)?;
+            app.manage(Mutex::new(gate));
+            security::watch(app.handle().clone());
+            let menu = MenuBuilder::new(app)
+                .text("show", "Открыть negrGram")
+                .text("lock", "Заблокировать")
+                .separator()
+                .text("quit", "Выйти")
+                .build()?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().unwrap().clone())
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show(app),
+                    "lock" => security::lock(app),
+                    "quit" => quit(app),
+                    _ => (),
+                })
+                .build(app)?;
+
             #[cfg(target_os = "linux")]
             {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -125,25 +187,9 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let started = window
-                    .state::<Mutex<Option<mpsc::Receiver<Json>>>>()
-                    .lock()
-                    .unwrap()
-                    .is_none();
-                if started
-                    && window
-                        .state::<Client>()
-                        .0
-                        .send(serde_json::json!({"@type":"close"}))
-                        .is_ok()
-                {
-                    api.prevent_close();
-                    let app = window.app_handle().clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_secs(4));
-                        app.exit(0);
-                    });
-                }
+                api.prevent_close();
+                security::lock(window.app_handle());
+                let _ = window.hide();
             }
         })
         .plugin(tauri_plugin_dialog::init())
@@ -154,7 +200,8 @@ fn main() {
             request,
             start,
             glass,
-            configured
+            security::security,
+            transfer::transfer
         ])
         .run(tauri::generate_context!())
         .expect("Tauri");

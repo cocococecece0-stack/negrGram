@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Download,
   Search,
   Pin,
   PinOff,
@@ -26,6 +27,12 @@ export function HeaderTools() {
     <div className="tools">
       {current !== 0 && (
         <>
+          <button
+            title="Экспорт переписки"
+            onClick={() => set({ modal: "export" })}
+          >
+            <Download />
+          </button>
           <button
             title={pinned ? "Открепить чат" : "Закрепить чат"}
             aria-pressed={pinned}
@@ -125,9 +132,11 @@ export function Find() {
 }
 
 export function GoDown({ go }: { go: () => void }) {
+  const count = useApp((s) => s.chats[s.current]?.unread_count);
   return (
     <button className="down" title="К последнему сообщению" onClick={go}>
       <ArrowDown />
+      {count > 0 && <b>{count}</b>}
     </button>
   );
 }
@@ -157,6 +166,7 @@ export function useKeys() {
     function key(e: KeyboardEvent) {
       if (e.isComposing) return;
       const s = get();
+      if (s.mediaId) return;
       if (e.key === "Escape") {
         if (s.viewer) set({ viewer: 0, story: undefined });
         else if (s.modal) set({ modal: "" });

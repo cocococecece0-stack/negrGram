@@ -1,7 +1,7 @@
 {
   "productName": "negrGram",
   "identifier": "app.negrgram.desktop",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -24,7 +24,11 @@
     "security": {
       "assetProtocol": {
         "enable": true,
-        "scope": ["$APPLOCALDATA/media/**"]
+        "scope": [
+          "$APPLOCALDATA/media/**",
+          "$APPLOCALDATA/account-2/media/**",
+          "$APPLOCALDATA/account-3/media/**"
+        ]
       },
       "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src asset: http://asset.localhost ipc: http://ipc.localhost 'self'; img-src blob: 'self' asset: http://asset.localhost data:; media-src blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'"
     }

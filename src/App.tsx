@@ -1,4 +1,14 @@
 import {
+  Accounts,
+  Locked,
+  Export,
+  Timeline,
+  ArchiveButton,
+} from "./components/DesktopTools";
+import { Gallery } from "./components/MessageList";
+import { LockKeyhole } from "lucide-react";
+import { protect } from "./store/useAppStore";
+import {
   HeaderTools,
   Find,
   Shortcuts,
@@ -72,7 +82,11 @@ function Modal() {
         <button className="float-right" onClick={() => set({ modal: "" })}>
           <X />
         </button>
-        {modal === "keys" ? (
+        {modal === "timeline" ? (
+          <Timeline />
+        ) : modal === "export" ? (
+          <Export />
+        ) : modal === "keys" ? (
           <Shortcuts />
         ) : modal === "settings" ? (
           <SettingsModal />
@@ -98,6 +112,8 @@ function Modal() {
 }
 function Desktop() {
   useKeys();
+  const enabled = useApp((s) => s.security.enabled),
+    media = useApp((s) => s.mediaId);
   const find = useApp((s) => s.find);
   const viewer = useApp((s) => s.viewer),
     network = useApp((s) => s.network);
@@ -147,6 +163,22 @@ function Desktop() {
             );
           },
         )}
+        <ArchiveButton />
+        <div className="mt-auto">
+          {enabled && (
+            <button
+              className="w-full"
+              title="Заблокировать"
+              onClick={() => {
+                set({ modal: "", mediaId: 0, viewer: 0 });
+                protect("lock");
+              }}
+            >
+              <LockKeyhole />
+            </button>
+          )}
+          <Accounts />
+        </div>
       </nav>
       <ChatList />
       <section className="chat">
@@ -180,12 +212,14 @@ function Desktop() {
         )}
       </section>
       <Modal />
+      {media !== 0 && <Gallery />}
       {viewer !== 0 && <Stories key={viewer} />}
       {network && <span className="network">{network}</span>}
     </main>
   );
 }
 function App() {
+  const locked = useApp((s) => s.security.locked);
   const s = useApp((x) => x.settings),
     auth = useApp((x) => x.auth),
     error = useApp((x) => x.error);
@@ -229,13 +263,17 @@ function App() {
           <X />
         </button>
       </div>
-      {auth === "Ready" ? <Desktop /> : <AuthModal />}
-      {error && (
-        <button className="error" onClick={() => set({ error: "" })}>
-          {error}
-          <X />
-        </button>
-      )}
+      {locked ? <Locked /> : auth === "Ready" ? <Desktop /> : <AuthModal />}
+      {error &&
+        (!locked ||
+          error.includes("PIN") ||
+          error.includes("попыток") ||
+          !auth) && (
+          <button className="error" onClick={() => set({ error: "" })}>
+            {error}
+            <X />
+          </button>
+        )}
     </>
   );
 }

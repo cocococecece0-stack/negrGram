@@ -5,8 +5,8 @@ use aes_gcm::{
 use rusqlite::{functions::FunctionFlags, params, Connection};
 use std::path::Path;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-fn cipher(existing: bool) -> Result<Aes256Gcm> {
-    let entry = keyring::Entry::new("app.negrgram.desktop", "archive-v1")?;
+fn cipher(existing: bool, slot: u8) -> Result<Aes256Gcm> {
+    let entry = keyring::Entry::new("app.negrgram.desktop", &format!("archive-v{slot}"))?;
     let secret = match entry.get_secret() {
         Ok(k) => k,
         Err(keyring::Error::NoEntry) if !existing => {
@@ -55,7 +55,17 @@ pub fn bind(db: &Connection, key: Aes256Gcm) -> Result<()> {
 }
 pub fn unlock(db: &mut Connection, root: &Path) -> Result<()> {
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    bind(db, cipher(version != 0)?)?;
+    bind(
+        db,
+        cipher(
+            version != 0,
+            match root.file_name().and_then(|x| x.to_str()) {
+                Some("account-2") => 2,
+                Some("account-3") => 3,
+                _ => 1,
+            },
+        )?,
+    )?;
     migrate(db, root, version)?;
     let marker: String = db.query_row("SELECT unseal(data) FROM verifier", [], |r| r.get(0))?;
     if marker != "negrGram" {
@@ -129,11 +139,12 @@ pub async fn archived_media(
     id: i64,
 ) -> std::result::Result<tauri::ipc::Response, String> {
     use tauri::Manager;
-    let path = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("archive.sqlite");
+    let (path, slot) = {
+        let guard = app.state::<super::security::Guard>();
+        let g = guard.lock().unwrap();
+        g.check()?;
+        (g.root.join("archive.sqlite"), g.slot)
+    };
     tauri::async_runtime::spawn_blocking(move || -> ResultBytes {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
@@ -144,7 +155,7 @@ pub async fn archived_media(
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
-        open(&cipher(true).map_err(|e| e.to_string())?, &data)
+        open(&cipher(true, slot).map_err(|e| e.to_string())?, &data)
             .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })

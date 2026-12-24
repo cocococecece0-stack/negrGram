@@ -7,21 +7,28 @@ const clock = (t: number) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 export function Player({
   url,
+  circle = false,
   seconds,
   onPlay,
 }: {
   url: string;
+  circle?: boolean;
   seconds: number;
   onPlay?: () => void;
 }) {
-  const ref = useRef<HTMLAudioElement>(null);
+  const ref = useRef<HTMLMediaElement | null>(null);
+  const Media = circle ? "video" : "audio";
   const [pos, seek] = useState(0),
     [playing, play] = useState(false),
     [speed, rate] = useState(1);
   return (
     <div className="player">
-      <audio
-        ref={ref}
+      <Media
+        playsInline
+        className={circle ? "circle" : ""}
+        ref={(el) => {
+          ref.current = el;
+        }}
         src={url}
         onTimeUpdate={(e) => seek(e.currentTarget.currentTime)}
         onPlaying={() => {
@@ -37,7 +44,7 @@ export function Player({
           if (playing) a.pause();
           else
             a.play().catch(() =>
-              set({ error: "Не удалось воспроизвести Opus" }),
+              set({ error: "Не удалось воспроизвести запись" }),
             );
         }}
       >

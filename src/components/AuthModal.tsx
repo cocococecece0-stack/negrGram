@@ -1,5 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
-import { useEffect } from "react";
+import { Accounts } from "./DesktopTools";
 import { Send } from "lucide-react";
 import { useAppStore as useApp, td, TD } from "../store/useAppStore";
 const steps: TD = {
@@ -26,12 +25,6 @@ export default function AuthModal() {
   const a = useApp((s) => s.auth),
     step = steps[a],
     params = a === "WaitTdlibParameters";
-  useEffect(() => {
-    if (params)
-      invoke<boolean>("configured").then((ok) => {
-        if (ok) td("params");
-      });
-  }, [params]);
   return (
     <main className="center">
       <form
@@ -55,6 +48,7 @@ export default function AuthModal() {
             <input
               required
               name="hash"
+              pattern="[0-9a-fA-F]{32}"
               type="password"
               placeholder="api_hash"
             />
@@ -79,6 +73,7 @@ export default function AuthModal() {
         )}
         {(params || step) && <button className="primary">Продолжить</button>}
       </form>
+      <Accounts />
     </main>
   );
 }

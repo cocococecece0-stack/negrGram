@@ -24,6 +24,12 @@ export const defaults: TD = {
   except: "",
 };
 interface State {
+  security: TD;
+  timeline: TD[];
+  archiveToken: string;
+  mediaId: number;
+  busy: boolean;
+
   drafts: Record<number, string>;
   find: boolean;
   hits: TD[];
@@ -57,6 +63,11 @@ interface State {
   action: TD;
 }
 export const useAppStore = create<State>(() => ({
+  security: { locked: true, slot: 1 },
+  timeline: [],
+  archiveToken: "",
+  mediaId: 0,
+  busy: false,
   viewer: 0,
   drafts: {},
   find: false,
@@ -161,18 +172,29 @@ export function jump(m: TD) {
     });
   }
 }
+export const positions = new Map<number, number>();
 export function select(current: number) {
+  const anchor = positions.get(current);
+
   set({
     current,
     find: false,
     highlight: undefined,
     reply: undefined,
-    target: undefined,
+    target: anchor,
     messages: [],
     query: "",
     results: [],
   });
   older();
+  if (anchor)
+    td("getChatHistory", {
+      chat_id: current,
+      from_message_id: anchor,
+      offset: -24,
+      limit: 60,
+      "@extra": { chat_id: current, context: true },
+    });
 }
 export function body(c: TD = {}): string {
   return (
@@ -221,7 +243,18 @@ function event(v: TD) {
     s = get(),
     c = v.chat_id,
     active = s.current === c;
+  if (v["@extra"]?.exportId) {
+    const job = pendingPages.get(v["@extra"].exportId);
+    if (job) {
+      pendingPages.delete(v["@extra"].exportId);
+      job(v);
+    }
+    return;
+  }
   switch (k) {
+    case "timeline":
+      if (s.archiveToken === v.token) set({ timeline: v.items });
+      break;
     case "vault":
       set({ vault: v.ready });
       break;
@@ -349,6 +382,8 @@ function event(v: TD) {
         if (
           !v["@extra"]?.context &&
           !s.messages.some((x) => !x.deleted_at) &&
+          !positions.has(s.current) &&
+          !s.security.locked &&
           document.hasFocus()
         )
           read(v.messages[0]);
@@ -364,6 +399,8 @@ function event(v: TD) {
       set({
         messages: s.messages.filter((m) => !m.deleted_at),
         history: [],
+        timeline: [],
+        archiveToken: "",
         error: "Архив очищен",
       });
       break;
@@ -380,7 +417,12 @@ function event(v: TD) {
     case "updateNewMessage":
       if (v.message.chat_id === s.current) {
         merge([v.message]);
-        if (document.hasFocus()) read(v.message);
+        if (
+          document.hasFocus() &&
+          !positions.has(s.current) &&
+          !s.security.locked
+        )
+          read(v.message);
       }
       break;
     case "updateMessageSendSucceeded":
@@ -429,7 +471,55 @@ function event(v: TD) {
     }
   }
 }
+let started = false;
+async function start() {
+  if (started) return;
+  started = true;
+  try {
+    const settings = await invoke<TD>("start");
+    set({ settings: { ...defaults, ...settings } });
+  } catch (e) {
+    started = false;
+    throw e;
+  }
+}
+export async function protect(op: string, pin = "", newPin = "", minutes = 5) {
+  try {
+    const security = await invoke<TD>("security", { op, pin, newPin, minutes });
+    set({ security, error: "" });
+    if (!security.locked) await start();
+    return true;
+  } catch (e) {
+    set({ error: String(e) });
+    return false;
+  }
+}
 export async function boot() {
+  await listen("locked", () =>
+    set({
+      security: { ...get().security, locked: true },
+      error: "",
+      modal: "",
+      viewer: 0,
+      mediaId: 0,
+    }),
+  );
+  let last = 0;
+  const activity = () => {
+    const s = get().security;
+    if (!s.locked && s.enabled && Date.now() - last > 2000) {
+      last = Date.now();
+      invoke("security", {
+        op: "activity",
+        pin: "",
+        newPin: "",
+        minutes: 0,
+      }).catch(() => set({ security: { ...s, locked: true } }));
+    }
+  };
+  for (const event of ["pointerdown", "pointermove", "keydown", "wheel"])
+    window.addEventListener(event, activity, { passive: true });
+
   await listen<string>("failure", (e) => set({ error: e.payload }));
   await listen<TD>("td", (e) => event(e.payload));
   const network = () =>
@@ -440,6 +530,76 @@ export async function boot() {
     });
   window.addEventListener("online", network);
   window.addEventListener("offline", network);
-  const settings = await invoke<TD>("start");
-  set({ settings: { ...defaults, ...settings } });
+  await protect("state");
+}
+export async function transfer(op: string, data: unknown = null) {
+  try {
+    const result = await invoke<TD | null>("transfer", { op, data });
+    if (result && op === "import") configure(result);
+    if (result)
+      set({ error: op === "import" ? "Настройки применены" : "Файл сохранён" });
+  } catch (e) {
+    set({ error: String(e) });
+  }
+}
+const pendingPages = new Map<string, (v: TD) => void>();
+export function transcript(m: TD, users: TD) {
+  return {
+    id: m.id,
+    chat_id: m.chat_id,
+    date: new Date(m.date * 1000).toISOString(),
+    sender: String(
+      users[m.sender_id?.user_id] ||
+        m.sender_id?.user_id ||
+        m.sender_id?.chat_id ||
+        "",
+    ),
+    text: body(m.content),
+    type: m.content["@type"],
+  };
+}
+export async function exportChat(format: string) {
+  const chat_id = get().current;
+  if (!chat_id || get().busy) return;
+  set({ busy: true });
+  try {
+    const rows: TD[] = [];
+    let cursor = 0;
+    while (!get().security.locked) {
+      const exportId = crypto.randomUUID();
+      const page = await new Promise<TD>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          pendingPages.delete(exportId);
+          reject(Error("Истекло время ожидания Telegram"));
+        }, 30000);
+        pendingPages.set(exportId, (v) => {
+          clearTimeout(timeout);
+          resolve(v);
+        });
+        td("getChatHistory", {
+          chat_id,
+          limit: 100,
+          offset: 0,
+          from_message_id: cursor,
+          "@extra": { exportId },
+        });
+      });
+      if (!page.messages) throw Error(page.message || "Ошибка экспорта");
+      const next = page.messages
+        .filter((m: TD) => m.chat_id === chat_id && (!cursor || m.id < cursor))
+        .sort((a: TD, b: TD) => b.id - a.id);
+      if (!next.length) {
+        if (!get().security.locked) await transfer(format, rows.reverse());
+        break;
+      }
+      cursor = next.at(-1).id;
+      for (const m of next)
+        if (!m.is_content_secret && !m.self_destruct_type)
+          rows.push(transcript(m, get().users));
+    }
+  } catch (e) {
+    set({ error: String(e) });
+  } finally {
+    set({ busy: false });
+  }
 }

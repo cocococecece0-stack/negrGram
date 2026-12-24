@@ -67,6 +67,9 @@ pub fn run(
     let mut voices = std::collections::HashMap::new();
     let mut seq = 0i64;
     let mut ready = false;
+    let mut credentials = None;
+    let api = keyring::Entry::new("app.negrgram.desktop", "telegram-app");
+    let mut reuse = true;
     let mut pending = std::collections::HashMap::new();
     push(json!({"@type":"getAuthorizationState"}), &s, false);
     loop {
@@ -83,7 +86,7 @@ pub fn run(
                     }
                     tx.send(q)?;
                 }
-                "archive" | "history" | "clear" => tx.send(q)?,
+                "timeline" | "archive" | "history" | "clear" => tx.send(q)?,
                 "voice" => {
                     use base64::{engine::general_purpose::STANDARD, Engine};
                     use std::io::Write;
@@ -123,8 +126,19 @@ pub fn run(
                     });
                 }
                 "params" => {
+                    if !q["id"]
+                        .as_i64()
+                        .is_some_and(|x| x > 0 && x <= i32::MAX as i64)
+                        || !q["hash"].as_str().is_some_and(|x| {
+                            x.len() == 32 && x.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
+                    {
+                        app.emit("failure", "Проверьте api_id и api_hash")?;
+                        continue;
+                    }
+                    credentials = Some(json!({"id":q["id"],"hash":q["hash"]}));
                     push(
-                        json!({"@type":"setTdlibParameters","database_directory":root.join("db"),"files_directory":root.join("media"),"use_message_database":true,"use_chat_info_database":true,"api_id":option_env!("TG_API_ID").and_then(|x|x.parse::<i32>().ok()).map_or(q["id"].clone(),|x|json!(x)),"api_hash":option_env!("TG_API_HASH").map_or(q["hash"].clone(),|x|json!(x)),"system_language_code":"ru","device_model":"Desktop","application_version":env!("CARGO_PKG_VERSION")}),
+                        json!({"@type":"setTdlibParameters","@extra":"parameters","database_directory":root.join("db"),"files_directory":root.join("media"),"use_message_database":true,"use_chat_info_database":true,"api_id":q["id"],"api_hash":q["hash"],"system_language_code":"ru","device_model":"Desktop","application_version":env!("CARGO_PKG_VERSION")}),
                         &s,
                         false,
                     );
@@ -176,8 +190,48 @@ pub fn run(
             voices.remove(&id(&v["old_message_id"]));
         }
         match kind(&v) {
+            "error" if v["@extra"] == "parameters" && !ready => {
+                tx.send(json!({"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitTdlibParameters"}}))?;
+                credentials = None;
+            }
+            "updateNotificationGroup" => {
+                if notify(&v)
+                    && app
+                        .get_webview_window("main")
+                        .is_some_and(|w| !w.is_focused().unwrap_or(false))
+                {
+                    use tauri_plugin_notification::NotificationExt;
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title("negrGram")
+                        .body("Новое сообщение")
+                        .show();
+                }
+                continue;
+            }
             "updateAuthorizationState" => {
-                ready = kind(&v["authorization_state"]) == "authorizationStateReady";
+                let state = kind(&v["authorization_state"]);
+                if state == "authorizationStateWaitTdlibParameters" && reuse {
+                    reuse = false;
+                    if let Some(mut params) = api
+                        .as_ref()
+                        .ok()
+                        .and_then(|entry| entry.get_password().ok())
+                        .and_then(|x| serde_json::from_str::<Json>(&x).ok())
+                        .filter(|x| x.is_object())
+                    {
+                        params["@type"] = json!("params");
+                        let _ = app.state::<Client>().0.send(params);
+                        continue;
+                    }
+                }
+                ready = state == "authorizationStateReady";
+                if ready {
+                    if let (Some(params), Ok(entry)) = (credentials.take(), &api) {
+                        let _ = entry.set_password(&params.to_string());
+                    }
+                }
                 if ready {
                     push(online(&s), &s, false)
                 }
@@ -230,6 +284,14 @@ pub fn run(
     unsafe { destroy(client) };
     drop(tx);
     let _ = worker.join();
+    let switching = app
+        .state::<super::security::Guard>()
+        .lock()
+        .unwrap()
+        .switching;
+    if switching {
+        app.restart()
+    }
     app.exit(0);
     Ok(())
 }
@@ -287,4 +349,28 @@ fn bootstrap_tdjson() {
         destroy(client);
         assert!(ok)
     }
+}
+
+// TDLib already applies per-chat and scope notification rules.
+fn notify(v: &Json) -> bool {
+    v["notification_sound_id"]
+        .to_string()
+        .trim_matches('"')
+        .parse::<i64>()
+        .unwrap_or(0)
+        != 0
+        && v["added_notifications"].as_array().is_some_and(|a| {
+            a.iter().any(|n| {
+                kind(&n["type"]) == "notificationTypeNewMessage"
+                    && !flag(&n["type"]["message"], "is_outgoing")
+                    && !flag(&n["type"]["message"], "disable_notification")
+            })
+        })
+}
+#[test]
+fn muted() {
+    let mut v = json!({"notification_sound_id":0,"added_notifications":[{"type":{"@type":"notificationTypeNewMessage"}}]});
+    assert!(!notify(&v));
+    v["notification_sound_id"] = json!(-1);
+    assert!(notify(&v));
 }

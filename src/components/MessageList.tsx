@@ -17,6 +17,8 @@ import {
   AlertCircle,
 } from "lucide-react";
 import {
+  positions,
+  transfer,
   TD,
   set,
   useAppStore as useApp,
@@ -40,13 +42,18 @@ function day(t: number) {
     ? "Сегодня"
     : calendar.format(d);
 }
-function Attachment({ m }: { m: TD }) {
+function useAttachment(m: TD, auto = false) {
   const c = m.content,
     f =
       c.photo?.sizes?.at(-1)?.photo ||
+      c.video?.video ||
+      c.video_note?.video ||
       c.voice_note?.voice ||
       c.document?.document;
-  const live = useMedia(f, !m.saved && !!c.photo && f?.size < 5000000);
+  const live = useMedia(
+    f,
+    !m.saved && (auto || (!!c.photo && f?.size < 5000000)),
+  );
   const [archived, show] = useState("");
   useEffect(() => {
     if (!m.saved) return;
@@ -61,7 +68,9 @@ function Attachment({ m }: { m: TD }) {
                 ? "audio/ogg"
                 : c.photo
                   ? "image/jpeg"
-                  : "application/octet-stream",
+                  : c.video || c.video_note
+                    ? "video/mp4"
+                    : "application/octet-stream",
             }),
           );
           show(url);
@@ -74,6 +83,10 @@ function Attachment({ m }: { m: TD }) {
     };
   }, [m.saved, m.id, m.chat_id]);
   const url = m.saved ? archived : live;
+  return { url, c, f };
+}
+function Attachment({ m }: { m: TD }) {
+  const { url, c, f } = useAttachment(m);
   if (m.saved && !url) return <small>Открытие архива…</small>;
   if (!f) return null;
   if (!url)
@@ -85,12 +98,29 @@ function Attachment({ m }: { m: TD }) {
         Загрузить · {Math.ceil(f.size / 1024)} КБ
       </button>
     );
-  if (c.photo) return <img className="photo" src={url} />;
-  if (c.voice_note)
+  if (c.photo || c.video)
+    return (
+      <button
+        className="preview"
+        title="Открыть медиа"
+        onClick={() => set({ mediaId: m.id })}
+      >
+        {c.photo ? (
+          <img className="photo" src={url} />
+        ) : (
+          <>
+            <video className="photo" preload="metadata" src={url} />▶ Смотреть
+            видео
+          </>
+        )}
+      </button>
+    );
+  if (c.voice_note || c.video_note)
     return (
       <Player
         url={url}
-        seconds={c.voice_note.duration}
+        circle={!!c.video_note}
+        seconds={(c.voice_note || c.video_note).duration}
         onPlay={() =>
           td("openMessageContent", { chat_id: m.chat_id, message_id: m.id })
         }
@@ -158,7 +188,7 @@ const Bubble = memo(function Bubble({ m }: { m: TD }) {
         </blockquote>
       )}
       <Attachment m={m} />
-      {!m.content.voice_note && body(m.content)}
+      {!m.content.voice_note && !m.content.video_note && body(m.content)}
       <footer>
         {(m.content.text?.text || m.content.caption?.text) && (
           <button
@@ -261,7 +291,7 @@ export default function MessageList() {
         last.current = end || 0;
         set({ target: undefined });
       }
-      return;
+      if (index >= 0 || !messages.length) return;
     }
     if (
       !highlight &&
@@ -297,6 +327,18 @@ export default function MessageList() {
           const el = e.currentTarget;
           bottom.current =
             el.scrollHeight - el.scrollTop - el.clientHeight < 100;
+          if (bottom.current) positions.delete(chat_id);
+          else {
+            const anchor = v
+              .getVirtualItems()
+              .find(
+                (i) =>
+                  i.start <= el.scrollTop + el.clientHeight / 2 &&
+                  i.end >= el.scrollTop + el.clientHeight / 2,
+              );
+            if (anchor && messages[anchor.index])
+              positions.set(chat_id, messages[anchor.index].id);
+          }
           showDown(!bottom.current);
         }}
       >
@@ -328,6 +370,7 @@ export default function MessageList() {
         <GoDown
           go={() => {
             v.scrollToIndex(messages.length - 1, { align: "end" });
+            positions.delete(chat_id);
             bottom.current = true;
             showDown(false);
           }}
@@ -383,5 +426,96 @@ export default function MessageList() {
         </button>
       </div>
     </>
+  );
+}
+export function Gallery() {
+  const messages = useApp((s) => s.messages),
+    media = useApp((s) => s.mediaId);
+  const items = messages.filter((m) => m.content.photo || m.content.video);
+  const index = items.findIndex((m) => m.id === media);
+  const move = (delta: number) =>
+    set({
+      mediaId: items[(index + delta + items.length) % items.length]?.id || 0,
+    });
+  useEffect(() => {
+    if (index === -1) set({ mediaId: 0 });
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") set({ mediaId: 0 });
+      if (e.key === "ArrowLeft") move(-1);
+      if (e.key === "ArrowRight") move(1);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  if (index < 0) return null;
+  return (
+    <div className="overlay gallery" role="dialog" aria-label="Медиа">
+      <button title="Предыдущее" onClick={() => move(-1)}>
+        ‹
+      </button>
+      <Slide
+        key={media}
+        m={items[index]}
+        counter={String(index + 1) + " / " + items.length}
+      />
+      <button title="Следующее" onClick={() => move(1)}>
+        ›
+      </button>
+    </div>
+  );
+}
+function Slide({ m, counter }: { m: TD; counter: string }) {
+  const { url, c, f } = useAttachment(m, true);
+  const [zoom, scale] = useState(1);
+  const path = useApp((s) => s.files.get(f?.id)) || f?.local?.path;
+  async function save() {
+    const fmt = c.photo ? "jpg" : "mp4";
+    if (!m.saved) return transfer(fmt, { path });
+    try {
+      const reader = new FileReader();
+      reader.onload = () => transfer(fmt, String(reader.result).split(",")[1]);
+      reader.onerror = () => set({ error: "Не удалось прочитать файл" });
+      reader.readAsDataURL(await (await fetch(url)).blob());
+    } catch (e) {
+      set({ error: String(e) });
+    }
+  }
+  return (
+    <section>
+      <div className="stage">
+        {url ? (
+          <div style={{ width: 100 * zoom + "%", height: 100 * zoom + "%" }}>
+            {c.photo ? (
+              <img src={url} />
+            ) : (
+              <video src={url} controls playsInline />
+            )}
+          </div>
+        ) : (
+          <p>Загрузка…</p>
+        )}
+      </div>
+      <div className="gallery-tools">
+        <b>{counter}</b>
+        <button
+          title="Уменьшить"
+          onClick={() => scale(Math.max(0.5, zoom - 0.25))}
+        >
+          −
+        </button>
+        <button onClick={() => scale(1)}>{zoom * 100}%</button>
+        <button
+          title="Увеличить"
+          onClick={() => scale(Math.min(4, zoom + 0.25))}
+        >
+          +
+        </button>
+        <button disabled={!url} onClick={save}>
+          <Download />
+          Сохранить
+        </button>
+        <button onClick={() => set({ mediaId: 0 })}>Закрыть</button>
+      </div>
+    </section>
   );
 }

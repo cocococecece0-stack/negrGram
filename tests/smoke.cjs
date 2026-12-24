@@ -13,14 +13,24 @@ const { chromium } = require("playwright");
       locale: "ru-RU",
     });
     p.setDefaultTimeout(15000);
-    p.on("console", (m) => console.log(m.text().slice(0, 200)));
+    p.on("console", (m) => {
+      if (m.type() === "error") {
+        console.error(m.text());
+        process.exitCode = 1;
+      }
+    });
     p.on("requestfailed", (r) => console.log(r.url()));
     p.on("pageerror", (e) => {
       console.error(e);
       process.exitCode = 1;
     });
     await p.addInitScript(() => {
-      let emit;
+      let emit,
+        lock,
+        pin = "",
+        slot = Number(sessionStorage.slot || 1);
+      let locked = false;
+
       window.logs = [];
       window.push = (x) => emit(x);
       const t = Date.UTC(2026, 0, 12, 11, 24) / 1000;
@@ -53,6 +63,54 @@ const { chromium } = require("playwright");
         invoke: async (k, a) => {
           if (k === "plugin:event|listen" && a.event === "td")
             emit = (v) => a.handler({ payload: v });
+          if (k === "plugin:event|listen" && a.event === "locked")
+            lock = () => {
+              locked = true;
+              a.handler({});
+            };
+          if (k === "security") {
+            if (a.op === "change") pin = a.newPin;
+            if (a.op === "lock") locked = true;
+            if (a.op === "unlock") {
+              if (a.pin !== pin) throw "Неверный PIN";
+              locked = false;
+            }
+            window.idle = lock;
+            return { locked, enabled: !!pin, slot, minutes: 5 };
+          }
+          if (k === "transfer") {
+            window.saved = a;
+            return a.op === "import" ? { accent: "#258ae0" } : true;
+          }
+          if (a?.q?.["@type"] === "switch") {
+            sessionStorage.slot = a.q.slot;
+            location.reload();
+            return;
+          }
+          if (a?.q?.["@type"] === "params") {
+            emit({
+              "@type": "updateAuthorizationState",
+              authorization_state: {
+                "@type": "authorizationStateWaitPhoneNumber",
+              },
+            });
+            return;
+          }
+          if (a?.q?.["@type"] === "timeline") {
+            const items = [
+              { ...list[2], event: "deleted", at: t },
+              { ...list[4], event: "edited", at: t - 120 },
+            ];
+            emit({
+              ...a.q,
+              items: items.filter(
+                (m) =>
+                  (!a.q.event || m.event === a.q.event) &&
+                  (!a.q.chat_id || m.chat_id === a.q.chat_id) &&
+                  m.content.text.text.includes(a.q.query),
+              ),
+            });
+          }
           if (a?.q) {
             if (!window.stress)
               window.logs.push([a.q["@type"], a.q.type?.["@type"]]);
@@ -60,6 +118,15 @@ const { chromium } = require("playwright");
           }
           if (k === "start") {
             setTimeout(() => {
+              if (slot === 2) {
+                emit({
+                  "@type": "updateAuthorizationState",
+                  authorization_state: {
+                    "@type": "authorizationStateWaitTdlibParameters",
+                  },
+                });
+                return;
+              }
               emit({ "@type": "vault", ready: true });
               emit({
                 "@type": "updateChatActiveStories",
@@ -161,7 +228,7 @@ const { chromium } = require("playwright");
             emit({
               "@type": "messages",
               messages: window.stress
-                ? Array.from({ length: 500 }, (_, i) => ({
+                ? Array.from({ length: 1250 }, (_, i) => ({
                     ...msg("Тест " + i, i + 1),
                     chat_id: a.q.chat_id,
                   }))
@@ -184,7 +251,7 @@ const { chromium } = require("playwright");
     await p.goto("http://127.0.0.1:4296/");
     const snap = async (name) => {
       await p.waitForTimeout(380);
-      await p.screenshot({ path: "test-output/screenshots/" + name + ".png" });
+      await p.screenshot({ path: "docs/screenshots/" + name + ".png" });
     };
 
     await p.locator(".row").first().click();
@@ -234,7 +301,15 @@ const { chromium } = require("playwright");
     await snap("04-history-demo");
     await p.mouse.click(100, 150);
     await p.getByText("Настроить интерфейс").click();
+    await p.getByText("Мята", { exact: true }).click();
+    if (
+      (await p.evaluate(() =>
+        document.documentElement.style.getPropertyValue("--accent"),
+      )) !== "#087f78"
+    )
+      throw Error("theme");
     await snap("05-style-demo");
+    await p.getByText("Север", { exact: true }).click();
     await p.mouse.click(100, 150);
     await p.getByTitle("Режим призрака").click();
     await p.getByText("Настройки", { exact: true }).click();
@@ -295,6 +370,118 @@ const { chromium } = require("playwright");
     );
     await p.locator(".network").waitFor({ state: "detached" });
     console.log("network passed");
+
+    await p.getByText("Архив", { exact: true }).click();
+    await p.locator(".record").nth(1).waitFor();
+    await snap("09-archive");
+    await p.getByLabel("Чат", { exact: true }).selectOption("112");
+    await p.getByLabel("Событие").selectOption("deleted");
+    await p.getByPlaceholder("Поиск в архиве").fill("старую");
+    await p.locator(".record").click();
+    await p.locator(".timeline").waitFor({ state: "detached" });
+    await p.getByTitle("Экспорт переписки").click();
+    await p.getByText("Markdown", { exact: true }).click();
+    await p.waitForFunction(
+      () => window.saved?.op === "md" && window.saved.data.length === 6,
+    );
+    await p.locator(".error").click();
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => {
+      for (let id of [8, 9])
+        window.push({
+          "@type": "updateNewMessage",
+          message: {
+            id,
+            chat_id: 112,
+            date: 1768180000,
+            content: {
+              photo: {
+                sizes: [
+                  {
+                    photo: {
+                      id,
+                      local: {
+                        path: "/logo.png",
+                        is_downloading_completed: true,
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+    });
+    await p.getByTitle("Открыть медиа").first().click();
+    await p.getByTitle("Увеличить").click();
+    await p.getByText("125%", { exact: true }).waitFor();
+    await p.keyboard.press("ArrowRight");
+    await p.getByText("2 / 2").waitFor();
+    await p.keyboard.press("ArrowLeft");
+    await p.getByText("1 / 2").waitFor();
+    await p.waitForFunction(
+      () => document.querySelector(".stage img")?.naturalWidth > 0,
+    );
+    await snap("10-gallery");
+    await p.getByText("Сохранить", { exact: true }).click();
+    await p.waitForFunction(() => window.saved.op === "jpg");
+    await p.keyboard.press("Escape");
+    await p.locator(".error").click();
+    await p.getByText("Настройки", { exact: true }).click();
+    await p.getByText("Экспорт JSON", { exact: true }).click();
+    await p.waitForFunction(
+      () => window.saved.op === "settings" && window.saved.data.ghost,
+    );
+    await p.locator(".error").click();
+    await p.getByText("Импорт JSON", { exact: true }).click();
+    await p.locator(".error").click();
+    await p.locator('[name="newPin"]').fill("123456");
+    await p.getByText("Сохранить PIN").click();
+    await p.keyboard.press("Escape");
+    await p.getByTitle("Заблокировать").click();
+    await p.getByPlaceholder("PIN", { exact: true }).waitFor();
+    await snap("11-lock");
+    for (const code of ["000000", "123456"]) {
+      await p.locator('[name="pin"]').fill(code);
+      await p.getByText("Разблокировать").click();
+      if (code === "000000") await p.getByText("Неверный PIN").waitFor();
+    }
+    await p.locator(".row").first().waitFor();
+    await p.evaluate(() => window.idle());
+    await p.locator('[name="pin"]').fill("123456");
+    await p.getByText("Разблокировать").click();
+    await p.getByTitle("Аккаунт 2").click();
+    await p.getByPlaceholder("api_id").waitFor();
+    await snap("01-login");
+    await p.getByPlaceholder("api_id").fill("12345");
+    await p.getByPlaceholder("api_hash").fill("a".repeat(32));
+    await p.getByText("Продолжить").click();
+    await p.getByText("Номер телефона").waitFor();
+    await p.getByTitle("Аккаунт 1").click();
+    await p.locator(".row").first().waitFor();
+    for (const width of [930, 1280]) {
+      await p.setViewportSize({ width, height: 760 });
+      for (const tab of await p.locator(".tabs button").all()) {
+        await tab.evaluate((el) =>
+          el.scrollIntoView({ inline: "nearest", behavior: "instant" }),
+        );
+        if (
+          !(await tab.evaluate((el) => {
+            const b = el.getBoundingClientRect(),
+              a = el.parentElement.getBoundingClientRect();
+            return (
+              b.left >= a.left - 1 &&
+              b.right <= a.right + 1 &&
+              el.scrollWidth <= el.clientWidth + 1
+            );
+          }))
+        )
+          throw Error("tab clipped");
+      }
+    }
+    console.log(
+      "archive, export, viewer, settings, pin, idle, switch, auth and tabs passed",
+    );
     const cdp = await p.context().newCDPSession(p);
     await p.evaluate(() => (window.stress = true));
     for (let n = 0; n < 6; n++) {
@@ -310,6 +497,14 @@ const { chromium } = require("playwright");
           }
         }
       });
+      if (
+        !(await p.evaluate(
+          () =>
+            document.querySelector(".feed").scrollHeight > 60000 &&
+            document.querySelectorAll(".bubble").length < 80,
+        ))
+      )
+        throw Error("virtualization failed");
       await cdp.send("HeapProfiler.collectGarbage");
       console.log(
         "heap",
