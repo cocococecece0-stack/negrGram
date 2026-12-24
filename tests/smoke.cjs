@@ -184,7 +184,7 @@ const { chromium } = require("playwright");
     await p.goto("http://127.0.0.1:4296/");
     const snap = async (name) => {
       await p.waitForTimeout(380);
-      await p.screenshot({ path: "../screenshots1/" + name + ".png" });
+      await p.screenshot({ path: "test-output/screenshots/" + name + ".png" });
     };
 
     await p.locator(".row").first().click();
@@ -269,7 +269,7 @@ const { chromium } = require("playwright");
     await p.getByTitle("Отправить голосовое").click();
     await p.waitForFunction(
       () =>
-        window.voice.startsWith("OggS") && window.voice.includes("OpusHead"),
+        window.voice?.startsWith("OggS") && window.voice.includes("OpusHead"),
     );
     console.log("opus passed");
     await p.context().setOffline(true);

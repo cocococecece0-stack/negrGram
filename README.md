@@ -91,4 +91,4 @@ chmod +x negrGram-1.1.0-linux-x86_64.AppImage
 
 ## Повторная проверка интерфейса
 
-В Linux после npm run build при наличии Python 3, Chromium и Playwright запустите bash tests/ui.sh. Playwright входит в npm ci. Путь Chromium можно задать переменной CHROMIUM. Скриншоты сохраняются в соседний каталог screenshots1. Используются изолированные события TDLib, виртуальный микрофон и настоящий кодировщик Opus. Скрипт не обращается к Telegram.
+В Linux после npm run build при наличии Python 3, Chromium и Playwright запустите bash tests/ui.sh. Playwright входит в npm ci. Путь Chromium можно задать переменной CHROMIUM. Скриншоты сохраняются в каталог test-output/screenshots. Используются изолированные события TDLib, виртуальный микрофон и настоящий кодировщик Opus. Скрипт не обращается к Telegram.
