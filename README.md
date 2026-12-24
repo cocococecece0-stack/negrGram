@@ -19,6 +19,16 @@
 | **Экран блокировки** | **Второй профиль на Linux** |
 | ![PIN](docs/screenshots/11-lock.png) | ![Linux](docs/screenshots/02-linux-profile.png) |
 
+## Liquid Glass
+
+В основе оптики — [Glisse, версия исходников 91ea5e9](https://github.com/0kzh/glisse/tree/91ea5e93786588b57c952ba28add1a4192caecc0), © 2026 Kelvin Zhang, [MIT](src-tauri/GLISSE-LICENSE.txt). Лицензия включена в ресурсы приложения.
+
+- Из [lens.ts](https://github.com/0kzh/glisse/blob/91ea5e93786588b57c952ba28add1a4192caecc0/src/internal/lens.ts) адаптированы расчёт нормали закруглённой кромки, таблица преломления BEZEL с показателем 1,5 и раздельное смещение RGB. Для подсветки грани использована функция rimMap из [refraction.ts](https://github.com/0kzh/glisse/blob/91ea5e93786588b57c952ba28add1a4192caecc0/src/internal/refraction.ts).
+- Модуль [src/glass](src/glass) использует Canvas 2D. Линза смещает пиксели общих обоев вдоль края панели. Она не захватывает текст, содержимое других окон или рабочий стол. Плавающий свет анимируется отдельно. Отрисовка не требует SVG в backdrop-filter, WebGL, стороннего сервера или нового npm-пакета.
+- Плотность, преломление, тема и радиус меняются в «Настроить интерфейс». В режиме «Максимум FPS» подложка и эффекты движения отключены. При недоступности Canvas остаются CSS-градиенты и обводки. У строк чатов и пузырей нет фильтров.
+
+[Пример WebKitGTK в Tauri с синтетическими событиями](docs/screenshots/12-webkitgtk.png)
+
 ## Возможности 1.1
 
 - Закрепляйте важные чаты кнопкой в заголовке. Закрепления сохраняются на этом компьютере.

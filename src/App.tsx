@@ -1,3 +1,4 @@
+import { LiquidGlassPanel, Wallpaper } from "./glass/LiquidGlassPanel";
 import {
   Accounts,
   Locked,
@@ -75,7 +76,8 @@ function Modal() {
   if (!modal) return null;
   return (
     <div className="overlay" onMouseDown={() => set({ modal: "" })}>
-      <section
+      <LiquidGlassPanel
+        as="section"
         className={"panel " + modal}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -89,7 +91,9 @@ function Modal() {
         ) : modal === "keys" ? (
           <Shortcuts />
         ) : modal === "settings" ? (
-          <SettingsModal />
+          <div className="settings-scroll">
+            <SettingsModal />
+          </div>
         ) : modal === "style" ? (
           <InterfaceCustomizer />
         ) : modal === "calls" ? (
@@ -106,7 +110,7 @@ function Modal() {
             ))}
           </>
         )}
-      </section>
+      </LiquidGlassPanel>
     </div>
   );
 }
@@ -125,7 +129,7 @@ function Desktop() {
     ghost = useApp((s) => s.settings.ghost);
   return (
     <main>
-      <nav>
+      <LiquidGlassPanel as="nav">
         {[MessageCircleMore, Users, Megaphone, Phone, Bookmark, Settings].map(
           (Icon, i) => {
             const label = [
@@ -179,10 +183,10 @@ function Desktop() {
           )}
           <Accounts />
         </div>
-      </nav>
+      </LiquidGlassPanel>
       <ChatList />
       <section className="chat">
-        <header>
+        <LiquidGlassPanel as="header">
           {c && (
             <>
               <Avatar chat={c} />
@@ -200,7 +204,7 @@ function Desktop() {
           >
             <Ghost />
           </button>
-        </header>
+        </LiquidGlassPanel>
         {find && <Find key={"search-" + current} />}
         {current ? (
           <MessageList key={current} />
@@ -231,7 +235,9 @@ function App() {
     root.dataset.mode = s.performance;
     for (const [k, v] of Object.entries({
       alpha: s.glass / 100,
+      refraction: s.refraction,
       blur: s.blur + "px",
+      softness: s.blur / 300,
       radius: s.radius + "px",
       accent: s.accent,
       bg: s.background,
@@ -248,6 +254,7 @@ function App() {
   }, [s.performance, s.blur]);
   return (
     <>
+      <Wallpaper />
       <div
         className="bar"
         data-tauri-drag-region

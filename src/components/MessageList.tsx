@@ -1,3 +1,4 @@
+import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
 import { GoDown } from "./ConversationTools";
 import { invoke } from "@tauri-apps/api/core";
 import { Voice, Player } from "./Voice";
@@ -326,6 +327,7 @@ export default function MessageList() {
         ref={ref}
         onScroll={(e) => {
           const el = e.currentTarget;
+          el.classList.toggle("scrolled", el.scrollTop > 3);
           bottom.current =
             el.scrollHeight - el.scrollTop - el.clientHeight < 100;
           if (bottom.current) positions.delete(chat_id);
@@ -385,7 +387,7 @@ export default function MessageList() {
           <span className="truncate">{body(reply.content)}</span> ×
         </button>
       )}
-      <div className="composer">
+      <LiquidGlassPanel className="composer">
         <button title="Файл" onClick={() => td("attach", { chat_id })}>
           <Paperclip />
         </button>
@@ -427,7 +429,7 @@ export default function MessageList() {
           <Send />
           Отправить
         </button>
-      </div>
+      </LiquidGlassPanel>
     </>
   );
 }

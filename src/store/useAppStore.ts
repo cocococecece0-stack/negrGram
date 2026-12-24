@@ -5,6 +5,7 @@ export type TD = Record<string, any>;
 export const defaults: TD = {
   pins: [],
   glass: 84,
+  refraction: 78,
   blur: 24,
   scale: 115,
   font: 17,

@@ -36,7 +36,7 @@
   "bundle": {
     "macOS": { "minimumSystemVersion": "14.0" },
     "active": true,
-    "resources": ["tdjson.bin"],
+    "resources": ["tdjson.bin", "GLISSE-LICENSE.txt"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

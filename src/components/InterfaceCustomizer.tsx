@@ -42,6 +42,7 @@ export default function InterfaceCustomizer() {
       {Object.entries({
         glass: ["Плотность стекла", 40, 100],
         blur: ["Размытие фона", 0, 60],
+        refraction: ["Преломление", 0, 100],
         scale: ["Масштаб", 95, 130],
         font: ["Шрифт сообщений", 14, 24],
         radius: ["Скругление", 4, 32],

@@ -20,6 +20,7 @@ pub fn settings(v: &Value) -> R<Value> {
                 let range = match name {
                     "glass" => 40..=100,
                     "blur" => 0..=60,
+                    "refraction" => 0..=100,
                     "scale" => 95..=130,
                     "font" => 14..=24,
                     "radius" => 4..=32,

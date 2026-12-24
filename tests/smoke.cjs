@@ -8,10 +8,11 @@ const { chromium } = require("playwright");
     executablePath: process.env.CHROMIUM || "/usr/bin/chromium",
   });
   try {
-    const p = await b.newPage({
+    const context = await b.newContext({
       viewport: { width: 1280, height: 830 },
       locale: "ru-RU",
     });
+    const p = await context.newPage();
     p.setDefaultTimeout(15000);
     p.on("console", (m) => {
       if (m.type() === "error") {
@@ -24,7 +25,7 @@ const { chromium } = require("playwright");
       console.error(e);
       process.exitCode = 1;
     });
-    await p.addInitScript(() => {
+    await context.addInitScript(() => {
       let emit,
         lock,
         pin = "",
@@ -256,6 +257,31 @@ const { chromium } = require("playwright");
 
     await p.locator(".row").first().click();
     await p.locator(".deleted").waitFor();
+    await p.waitForFunction(
+      () =>
+        document.querySelectorAll("canvas.lens").length === 5 &&
+        [...document.querySelectorAll("canvas.lens")].every(
+          (el) =>
+            el.width > 10 &&
+            el.getContext("2d").getImageData(2, el.height / 2, 1, 1).data[3] >
+              100,
+        ),
+    );
+    if (await p.locator(".row canvas,.bubble canvas").count())
+      throw Error("per-row lens");
+    if (
+      await p.evaluate(() =>
+        [...document.querySelectorAll(".bubble,.row")].some(
+          (el) => getComputedStyle(el).backdropFilter !== "none",
+        ),
+      )
+    )
+      throw Error("per-row blur");
+    await p.locator("header").hover();
+    await p.waitForFunction(() =>
+      document.querySelector("header").style.getPropertyValue("--spot-x"),
+    );
+    console.log("lens pixels, panel scope and pointer light passed");
     const field = p.locator(".composer textarea");
     await field.fill("Черновик");
     await p.locator(".row").nth(1).click();
@@ -309,6 +335,22 @@ const { chromium } = require("playwright");
     )
       throw Error("theme");
     await snap("05-style-demo");
+    if (
+      !(await p
+        .locator(".style")
+        .evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
+    )
+      throw Error("style clipped");
+    await p.locator(".style select").selectOption("Максимум FPS");
+    await p
+      .locator("canvas.lens,canvas.wall,.aurora")
+      .first()
+      .waitFor({ state: "detached" });
+    await p.locator(".style select").selectOption("Баланс");
+    await p.waitForFunction(
+      () => document.querySelector(".style canvas")?.width > 100,
+    );
+    console.log("glass performance mode passed");
     await p.getByText("Север", { exact: true }).click();
     await p.mouse.click(100, 150);
     await p.getByTitle("Режим призрака").click();
@@ -513,6 +555,17 @@ const { chromium } = require("playwright");
     await p.locator(".row").first().waitFor();
     for (const width of [930, 1280]) {
       await p.setViewportSize({ width, height: 760 });
+      await p.locator(".row").first().click();
+      if (
+        await p.evaluate(() =>
+          [
+            ...document.querySelectorAll(
+              ".composer, .row em, nav button, header button, .custom, .bubble footer, .search",
+            ),
+          ].some((el) => el.scrollWidth > el.clientWidth + 2),
+        )
+      )
+        throw Error("control overflow " + width);
       for (const tab of await p.locator(".tabs button").all()) {
         await tab.evaluate((el) =>
           el.scrollIntoView({ inline: "nearest", behavior: "instant" }),
@@ -534,6 +587,19 @@ const { chromium } = require("playwright");
     console.log(
       "archive, export, viewer, settings, pin, idle, switch, auth and tabs passed",
     );
+    const fallback = await p.context().newPage();
+    fallback.on("pageerror", (e) => {
+      console.error(e);
+      process.exitCode = 1;
+    });
+    await fallback.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = () => null;
+    });
+    await fallback.goto("http://127.0.0.1:4296/");
+    await fallback.locator(".row").first().click();
+    await fallback.locator(".deleted").waitFor();
+    await fallback.close();
+    console.log("no-canvas fallback passed");
     const cdp = await p.context().newCDPSession(p);
     await p.evaluate(() => (window.stress = true));
     await p.locator(".row").nth(1).click();

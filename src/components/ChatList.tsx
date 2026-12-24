@@ -1,3 +1,4 @@
+import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
 import { memo, useEffect, useRef } from "react";
 import { useMedia } from "../store/media";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -129,7 +130,7 @@ export default function ChatList() {
     ref.current?.scrollTo(0, 0);
   }, [folder, query, pins]);
   return (
-    <aside>
+    <LiquidGlassPanel as="aside">
       <h1>
         <Send className="logo" /> negrGram
       </h1>
@@ -160,6 +161,7 @@ export default function ChatList() {
             ?.scrollIntoView({ inline: "nearest", block: "nearest" })
         }
       >
+        <LiquidGlassPanel as="span" className="pill" follow={folder} />
         {[
           "Все",
           "Непрочитанные",
@@ -237,6 +239,6 @@ export default function ChatList() {
         </div>
       </div>
       <CustomizeButton />
-    </aside>
+    </LiquidGlassPanel>
   );
 }
