@@ -85,6 +85,8 @@ npm run tauri build
 
 Артефакты создаются в src-tauri/target/release/bundle. Установка npm выполняет prepare.mjs и копирует системную версию tdjson из prebuilt-tdlib в ресурсы. Не отключайте optional dependencies и lifecycle scripts. Не переносите node_modules между ОС.
 
+Из-за очередей раннеров Apple Silicon обе сборки macOS создаются на Intel. Тесты исполняются на хосте Intel. Для ARM64 CI использует цель aarch64-apple-darwin, проверяет SHA-512 пакета TDLib по package-lock.json, архитектуры приложения и TDLib через lipo и целостность каждого DMG через hdiutil verify.
+
 На каждый push в main GitHub Actions запускает Desktop CI. Вкладка Actions содержит установщики для Windows x64, macOS Intel и Apple Silicon, Linux x64, а также снимки интерфейса. Срок хранения артефактов составляет 14 дней. Для pull request выполняются проверки без упаковки. Доступен ручной запуск workflow_dispatch.
 
 Публикация GitHub Release происходит только для тега версии, например v1.2.0, после успешных проверок и сборки всех пяти пакетов. Версии в package.json, Cargo.toml, tauri.conf.json и теге должны совпадать. Релиз включает SHA256SUMS.

@@ -57,8 +57,10 @@ jobs:
             bundles: appimage
           - os: windows-latest
             bundles: nsis,msi
-          - os: macos-latest
+          - os: macos-15-intel
             bundles: app
+            target: aarch64-apple-darwin
+            package: macos-arm64
           - os: macos-15-intel
             bundles: app
     runs-on: ${{ matrix.os }}
@@ -74,6 +76,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - if: matrix.target
+        run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -88,20 +92,43 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - if: github.event_name == 'pull_request'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - if: github.event_name != 'pull_request'
+      - name: Prepare verified Apple Silicon TDLib on Intel
+        if: matrix.target && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import {readFileSync, writeFileSync} from 'node:fs'
+          import {createHash} from 'node:crypto'
+          const pkg=JSON.parse(readFileSync('package-lock.json','utf8')).packages['node_modules/@prebuilt-tdlib/darwin-arm64']
+          const response=await fetch(pkg.resolved)
+          if(!response.ok) throw Error(response.statusText)
+          const bytes=Buffer.from(await response.arrayBuffer())
+          if('sha512-'+createHash('sha512').update(bytes).digest('base64')!==pkg.integrity) throw Error('TDLib checksum mismatch')
+          writeFileSync('arm64.tgz',bytes)
+          JS
+          tar -xOf arm64.tgz package/libtdjson.dylib > src-tauri/tdjson.bin
+          lipo src-tauri/tdjson.bin -verify_arch arm64
+          npm run tauri build -- --target aarch64-apple-darwin --bundles app
+      - if: github.event_name != 'pull_request' && !matrix.target
         run: npm run tauri build -- --bundles "${{ matrix.bundles }}"
       - name: Package and verify macOS disk image
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
         shell: bash
         run: |
           set -euo pipefail
-          bundle="$PWD/src-tauri/target/release/bundle"
+          bundle="$PWD/src-tauri/target/${{ matrix.target }}/release/bundle"
           app="$bundle/macos/negrGram.app"
           version=$(node -p "require('./package.json').version")
           arch=$(uname -m)
+          if [[ -n "${{ matrix.target }}" ]]; then arch=arm64; fi
+          lipo "$app/Contents/MacOS/negrgram" -verify_arch "$arch"
           test -x "$app/Contents/MacOS/negrgram"
           test -s "$app/Contents/Resources/tdjson.bin"
           lipo "$app/Contents/Resources/tdjson.bin" -verify_arch "$arch"
+          if [[ "$arch" == arm64 ]]; then
+            codesign --force --deep --sign - "$app"
+            codesign --verify --deep --strict "$app"
+          fi
           stage=$(mktemp -d "$RUNNER_TEMP/negrGram.XXXXXX")
           ditto "$app" "$stage/negrGram.app"
           ln -s /Applications "$stage/Applications"
@@ -112,7 +139,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: github.event_name != 'pull_request'
         with:
-          name: negrGram-${{ matrix.os }}
+          name: negrGram-${{ matrix.package || matrix.os }}
           if-no-files-found: error
           retention-days: 14
           path: |
@@ -120,6 +147,7 @@ jobs:
             src-tauri/target/release/bundle/nsis/negrGram_*-setup.exe
             src-tauri/target/release/bundle/msi/negrGram_*.msi
             src-tauri/target/release/bundle/dmg/negrGram_*.dmg
+            src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/negrGram_*.dmg
   publish:
     permissions:
       contents: write
@@ -137,7 +165,7 @@ jobs:
       - name: Check packages and publish with SHA-256
         run: |
           mkdir release
-          for os in ubuntu-24.04 windows-latest macos-latest macos-15-intel; do
+          for os in ubuntu-24.04 windows-latest macos-arm64 macos-15-intel; do
             find "packages/negrGram-$os" -type f -exec bash -c 'cp "$1" "release/$2-${1##*/}"' _ {} "$os" \;
           done
           cd release
