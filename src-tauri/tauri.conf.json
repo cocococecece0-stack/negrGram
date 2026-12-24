@@ -1,0 +1,43 @@
+{
+  "productName": "negrGram",
+  "identifier": "app.negrgram.desktop",
+  "version": "1.0.0",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "title": "negrGram",
+        "width": 1220,
+        "height": 790,
+        "minWidth": 930,
+        "minHeight": 610,
+        "decorations": false,
+        "transparent": true
+      }
+    ],
+    "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["$APPLOCALDATA/media/**"]
+      },
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src asset: http://asset.localhost ipc: http://ipc.localhost 'self'; img-src blob: 'self' asset: http://asset.localhost data:; media-src blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "macOS": { "minimumSystemVersion": "14.0" },
+    "active": true,
+    "resources": ["tdjson.bin"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

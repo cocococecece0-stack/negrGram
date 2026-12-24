@@ -1,0 +1,363 @@
+import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+export type TD = Record<string, any>;
+export const defaults: TD = {
+  glass: 84,
+  blur: 24,
+  scale: 115,
+  font: 17,
+  radius: 21,
+  accent: "#258ae0",
+  background: "#413266",
+  performance: "Баланс",
+  ghost: false,
+  unread: true,
+  onReply: false,
+  typing: true,
+  freeze: true,
+  stories: true,
+  silent: true,
+  archive: false,
+  personal: false,
+  except: "",
+};
+interface State {
+  vault?: boolean;
+  viewer: number;
+  stories: TD;
+  story?: TD;
+  network: string;
+  reply?: TD;
+  target?: number;
+  calls: TD[];
+  auth: string;
+  error: string;
+  settings: TD;
+  chats: TD;
+  users: TD;
+  messages: TD[];
+  current: number;
+  modal: string;
+  history: TD[];
+  folders: TD[];
+  folder: string;
+  me: number;
+  query: string;
+  files: Map<number, string>;
+  results: TD[];
+  action: TD;
+}
+export const useAppStore = create<State>(() => ({
+  viewer: 0,
+  stories: {},
+  network: "",
+  calls: [],
+  auth: "",
+  error: "",
+  settings: defaults,
+  chats: {},
+  users: {},
+  messages: [],
+  current: 0,
+  modal: "",
+  history: [],
+  folders: [],
+  folder: "Все",
+  me: 0,
+  query: "",
+  files: new Map(),
+  results: [],
+  action: {},
+}));
+export const { getState: get, setState: set } = useAppStore;
+export const td = (type: string, data: TD = {}) => {
+  const privacy = get().settings;
+  if (
+    privacy.ghost &&
+    ((privacy.stories && ["openStory", "closeStory"].includes(type)) ||
+      (privacy.silent && type === "openMessageContent") ||
+      (privacy.typing && type === "sendChatAction"))
+  )
+    return Promise.resolve();
+  return invoke("request", { q: { "@type": type, ...data } }).catch((e) =>
+    set({ error: String(e) }),
+  );
+};
+export function update(key: string, value: any) {
+  const settings = { ...get().settings, [key]: value };
+  set({ settings });
+  td("settings", { value: settings });
+}
+export function older(from_message_id = 0) {
+  const chat_id = get().current;
+  td("getChatHistory", {
+    chat_id,
+    from_message_id,
+    offset: 0,
+    limit: 60,
+    "@extra": { chat_id },
+  });
+  td("archive", {
+    chat_id,
+    ...(from_message_id ? { message_id: from_message_id } : {}),
+  });
+}
+export function select(current: number) {
+  set({
+    current,
+    reply: undefined,
+    target: undefined,
+    messages: [],
+    query: "",
+    results: [],
+  });
+  older();
+}
+export function body(c: TD = {}): string {
+  return (
+    c.text?.text ||
+    c.caption?.text ||
+    c.document?.file_name ||
+    (
+      {
+        messagePhoto: "Фотография",
+        messageVoiceNote: "Голосовое сообщение",
+        messageCall: "Звонок",
+        messageSticker: "Стикер",
+        messageVideo: "Видео",
+      } as TD
+    )[c["@type"]] ||
+    "Вложение"
+  );
+}
+export function read(m: TD) {
+  if (m && !m.deleted_at)
+    td("viewMessages", {
+      chat_id: m.chat_id,
+      message_ids: [m.id],
+      force_read: true,
+    });
+}
+function merge(list: TD[], remove = 0) {
+  const state = get(),
+    map = new Map(state.messages.map((m) => [m.id, m]));
+  map.delete(remove);
+  for (const m of list) if (m.chat_id === state.current) map.set(m.id, m);
+  const messages = [...map.values()].sort((a, b) => a.id - b.id);
+  set({ messages });
+}
+function chat(id: number, patch: TD) {
+  set((s) => ({
+    chats: { ...s.chats, [id]: { ...s.chats[id], ...patch, id } },
+  }));
+}
+export function load(chat_list: TD = { "@type": "chatListMain" }) {
+  td("loadChats", { chat_list, limit: 100, "@extra": "load" });
+  td("getChats", { chat_list, limit: 100, "@extra": chat_list.chat_folder_id });
+}
+function event(v: TD) {
+  const k = v["@type"],
+    s = get(),
+    c = v.chat_id,
+    active = s.current === c;
+  switch (k) {
+    case "vault":
+      set({ vault: v.ready });
+      break;
+    case "updateConnectionState": {
+      const state = v.state["@type"];
+      set({
+        network:
+          state === "connectionStateReady"
+            ? ""
+            : state === "connectionStateWaitingForNetwork"
+              ? "Нет сети"
+              : "Подключение…",
+      });
+      if (state === "connectionStateReady" && s.network && s.auth === "Ready") {
+        load();
+        if (s.current) older();
+      }
+      break;
+    }
+    case "updateChatActiveStories": {
+      const a = v.active_stories;
+      set({
+        stories: {
+          ...s.stories,
+          [a.chat_id]: a.stories.filter((x: TD) => !x.is_live),
+        },
+      });
+      break;
+    }
+    case "updateStoryDeleted": {
+      const key = v.story_poster_chat_id;
+      set({
+        stories: {
+          ...s.stories,
+          [key]: (s.stories[key] || []).filter(
+            (x: TD) => x.story_id !== v.story_id,
+          ),
+        },
+      });
+      break;
+    }
+    case "story":
+      if (v.poster_chat_id === s.viewer) set({ story: v });
+      break;
+
+    case "error":
+      if (v["@extra"] !== "load" && v.code !== 404) set({ error: v.message });
+      break;
+    case "updateAuthorizationState": {
+      const auth = v.authorization_state["@type"].replace(
+        "authorizationState",
+        "",
+      );
+      set({ auth, error: "" });
+      if (auth === "Ready") {
+        load();
+        td("loadActiveStories", {
+          story_list: { "@type": "storyListMain" },
+          "@extra": "load",
+        });
+        td("getMe", { "@extra": "me" });
+      }
+      break;
+    }
+    case "chat":
+      chat(v.id, v);
+      if (v["@extra"] === "saved") select(v.id);
+      break;
+    case "user":
+      set({
+        users: { ...s.users, [v.id]: [v.first_name, v.last_name].join(" ") },
+        ...(v["@extra"] === "me" ? { me: v.id } : {}),
+      });
+      break;
+    case "updateChatLastMessage":
+      chat(c, { last_message: v.last_message });
+      break;
+    case "updateChatReadInbox":
+      chat(c, { unread_count: v.unread_count });
+      break;
+    case "updateChatTitle":
+      chat(c, { title: v.title });
+      break;
+    case "updateChatPhoto":
+      chat(c, { photo: v.photo });
+      break;
+    case "updateChatAction":
+      set({
+        action: {
+          ...s.action,
+          [c]: v.action["@type"] === "chatActionTyping" ? "печатает…" : "",
+        },
+      });
+      break;
+    case "updateChatFolders":
+      set({ folders: v.chat_folders });
+      break;
+    case "chats":
+      if (v["@extra"])
+        set({
+          folders: s.folders.map((f) =>
+            f.id === v["@extra"] ? { ...f, ids: v.chat_ids } : f,
+          ),
+        });
+      break;
+    case "message":
+      if (active) merge([v]);
+      break;
+    case "messages":
+      if (active || v["@extra"]?.chat_id === s.current) {
+        merge(v.messages);
+        if (!s.messages.some((x) => !x.deleted_at) && document.hasFocus())
+          read(v.messages[0]);
+      }
+      break;
+    case "archive":
+      if (active) merge(v.items);
+      break;
+    case "history":
+      set({ modal: "history", history: v.items });
+      break;
+    case "clear":
+      set({
+        messages: s.messages.filter((m) => !m.deleted_at),
+        history: [],
+        error: "Архив очищен",
+      });
+      break;
+    case "foundChatMessages":
+    case "foundMessages":
+      if (v["@extra"] === "calls") set({ calls: v.messages });
+      else if (v["@extra"] === s.query) set({ results: v.messages });
+      break;
+    case "updateNewMessage":
+      if (v.message.chat_id === s.current) {
+        merge([v.message]);
+        if (document.hasFocus()) read(v.message);
+      }
+      break;
+    case "updateMessageSendSucceeded":
+    case "updateMessageSendFailed":
+      if (v.message.chat_id === s.current) merge([v.message], v.old_message_id);
+      if (v.error) set({ error: v.error.message });
+      break;
+    case "updateMessageContent":
+    case "updateMessageEdited":
+      if (active)
+        set({
+          messages: s.messages.map((m) =>
+            m.id === v.message_id
+              ? {
+                  ...m,
+                  content: v.new_content ?? m.content,
+                  edit_date: v.edit_date || Date.now() / 1000,
+                }
+              : m,
+          ),
+        });
+      break;
+    case "updateDeleteMessages":
+      if (active && v.is_permanent && !v.from_cache)
+        set({
+          messages: s.messages.flatMap((m) =>
+            !v.message_ids.includes(m.id)
+              ? [m]
+              : v.retained && !m.self_destruct_type && !m.is_content_secret
+                ? [{ ...m, deleted_at: Date.now() / 1000 }]
+                : [],
+          ),
+        });
+      break;
+    case "file":
+    case "updateFile": {
+      const f = v.file || v;
+      if (f.local?.is_downloading_completed) {
+        const files = new Map(s.files);
+        files.delete(f.id);
+        files.set(f.id, f.local.path);
+        while (files.size > 256) files.delete(files.keys().next().value!);
+        set({ files });
+      }
+      break;
+    }
+  }
+}
+export async function boot() {
+  await listen<string>("failure", (e) => set({ error: e.payload }));
+  await listen<TD>("td", (e) => event(e.payload));
+  const network = () =>
+    td("setNetworkType", {
+      type: {
+        "@type": navigator.onLine ? "networkTypeOther" : "networkTypeNone",
+      },
+    });
+  window.addEventListener("online", network);
+  window.addEventListener("offline", network);
+  const settings = await invoke<TD>("start");
+  set({ settings: { ...defaults, ...settings } });
+}
