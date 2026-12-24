@@ -124,7 +124,7 @@ pub fn run(
                 }
                 "params" => {
                     push(
-                        json!({"@type":"setTdlibParameters","database_directory":root.join("db"),"files_directory":root.join("media"),"use_message_database":true,"use_chat_info_database":true,"api_id":option_env!("TG_API_ID").and_then(|x|x.parse::<i32>().ok()).map_or(q["id"].clone(),|x|json!(x)),"api_hash":option_env!("TG_API_HASH").map_or(q["hash"].clone(),|x|json!(x)),"system_language_code":"ru","device_model":"Desktop","application_version":"1.0.0"}),
+                        json!({"@type":"setTdlibParameters","database_directory":root.join("db"),"files_directory":root.join("media"),"use_message_database":true,"use_chat_info_database":true,"api_id":option_env!("TG_API_ID").and_then(|x|x.parse::<i32>().ok()).map_or(q["id"].clone(),|x|json!(x)),"api_hash":option_env!("TG_API_HASH").map_or(q["hash"].clone(),|x|json!(x)),"system_language_code":"ru","device_model":"Desktop","application_version":env!("CARGO_PKG_VERSION")}),
                         &s,
                         false,
                     );
@@ -204,6 +204,7 @@ pub fn run(
                     | "updateNewChat"
                     | "updateChatLastMessage"
                     | "updateChatReadInbox"
+                    | "updateChatReadOutbox"
                     | "updateChatFolders"
                     | "updateChatTitle"
                     | "updateChatPhoto"

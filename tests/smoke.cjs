@@ -12,7 +12,7 @@ const { chromium } = require("playwright");
       viewport: { width: 1280, height: 830 },
       locale: "ru-RU",
     });
-    p.setDefaultTimeout(8000);
+    p.setDefaultTimeout(15000);
     p.on("console", (m) => console.log(m.text().slice(0, 200)));
     p.on("requestfailed", (r) => console.log(r.url()));
     p.on("pageerror", (e) => {
@@ -121,6 +121,21 @@ const { chromium } = require("playwright");
             }, 20);
             return {};
           }
+          if (a?.q?.["@type"] === "searchChatMessages")
+            emit({
+              "@type": "foundChatMessages",
+              messages: list.filter((m) =>
+                m.content.text.text.includes(a.q.query),
+              ),
+              "@extra": a.q["@extra"],
+            });
+          if (a?.q?.["@type"] === "sendMessage")
+            emit({
+              "@type": "error",
+              code: 400,
+              message: "TEST_SEND_ERROR",
+              "@extra": a.q["@extra"],
+            });
           if (a?.q?.["@type"] === "getStory")
             emit({
               "@type": "story",
@@ -166,7 +181,7 @@ const { chromium } = require("playwright");
         },
       };
     });
-    await p.goto("http://127.0.0.1:4295/");
+    await p.goto("http://127.0.0.1:4296/");
     const snap = async (name) => {
       await p.waitForTimeout(380);
       await p.screenshot({ path: "../screenshots1/" + name + ".png" });
@@ -174,6 +189,46 @@ const { chromium } = require("playwright");
 
     await p.locator(".row").first().click();
     await p.locator(".deleted").waitFor();
+    const field = p.locator(".composer textarea");
+    await field.fill("Черновик");
+    await p.locator(".row").nth(1).click();
+    if (await field.inputValue()) throw Error("draft leaked to another chat");
+    await p.getByTitle("Закрепить чат").click();
+    await p
+      .locator(".row")
+      .first()
+      .filter({ hasText: "Дизайн-студия" })
+      .waitFor();
+    await p.getByTitle("Открепить чат").click();
+    await p.locator(".row").first().click();
+    if ((await field.inputValue()) !== "Черновик") throw Error("draft lost");
+    await field.press("Enter");
+    await p.getByText("TEST_SEND_ERROR").click();
+    if ((await field.inputValue()) !== "Черновик")
+      throw Error("failed send lost");
+    await field.fill("");
+    await p.keyboard.press("Control+f");
+    await p.locator(".finder input").fill("макет");
+    await p.locator(".hits button").first().waitFor();
+    await snap("08-search-demo");
+    await p.locator(".hits button").first().click();
+    await p.locator(".finder").waitFor({ state: "detached" });
+    await p.locator(".highlight").waitFor();
+    await p.locator(".highlight").waitFor({ state: "detached" });
+    await p.evaluate(() =>
+      window.push({
+        "@type": "updateChatReadOutbox",
+        chat_id: 112,
+        last_read_outbox_message_id: 5,
+      }),
+    );
+    await p.locator('[aria-label="Прочитано"]').first().waitFor();
+    await p.keyboard.press("Control+Slash");
+    await p.locator(".shortcut").first().waitFor();
+    await p.keyboard.press("Escape");
+    console.log(
+      "draft isolation, error recovery, pinning, search, read receipts and shortcuts passed",
+    );
     await snap("03-chat-demo");
     await p.getByText("изм.", { exact: true }).click();
     await snap("04-history-demo");

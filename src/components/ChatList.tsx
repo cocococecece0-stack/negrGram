@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef } from "react";
 import { useMedia } from "../store/media";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search, Send } from "lucide-react";
+import { Search, Send, Pin, X } from "lucide-react";
 import {
   useAppStore as useApp,
   TD,
   select,
+  jump,
   set,
   td,
   load,
@@ -45,6 +46,8 @@ export function Avatar({ chat: c }: { chat: TD }) {
   );
 }
 const Row = memo(function Row({ c }: { c: TD }) {
+  const pinned = useApp((s) => s.settings.pins.includes(c.id)),
+    draft = useApp((s) => s.drafts[c.id]);
   const active = useApp((s) => s.current === c.id),
     action = useApp((s) => s.action[c.id]);
   return (
@@ -56,17 +59,28 @@ const Row = memo(function Row({ c }: { c: TD }) {
       <div className="flex-1 min-w-0">
         <b className="block truncate">{c.title}</b>
         <p className="truncate">
-          {action || (c.last_message ? body(c.last_message.content) : "")}
+          {draft && !active ? (
+            <>
+              <span className="draft">Черновик · </span>
+              {draft}
+            </>
+          ) : (
+            action || (c.last_message ? body(c.last_message.content) : "")
+          )}
         </p>
       </div>
       <div>
-        <small>{c.last_message && time(c.last_message.date)}</small>
+        <small>
+          {pinned && <Pin size={12} />}
+          {c.last_message && time(c.last_message.date)}
+        </small>
         {c.unread_count > 0 && <em>{c.unread_count}</em>}
       </div>
     </button>
   );
 });
 export default function ChatList() {
+  const pins: number[] = useApp((s) => s.settings.pins);
   const chats = useApp((s) => s.chats),
     folder = useApp((s) => s.folder),
     folders = useApp((s) => s.folders),
@@ -100,13 +114,20 @@ export default function ChatList() {
                     .find((f) => String(f.id) === folder)
                     ?.ids?.includes(c.id))),
     )
-    .sort((a, b) => (b.last_message?.date || 0) - (a.last_message?.date || 0));
+    .sort(
+      (a, b) =>
+        Number(pins.includes(b.id)) - Number(pins.includes(a.id)) ||
+        (b.last_message?.date || 0) - (a.last_message?.date || 0),
+    );
   const v = useVirtualizer({
     count: list.length + results.length,
     getScrollElement: () => ref.current,
     estimateSize: () => 82,
     overscan: 6,
   });
+  useEffect(() => {
+    ref.current?.scrollTo(0, 0);
+  }, [folder, query, pins]);
   return (
     <aside>
       <h1>
@@ -119,6 +140,14 @@ export default function ChatList() {
           onChange={(e) => set({ query: e.target.value, results: [] })}
           placeholder="Поиск чатов и сообщений"
         />
+        {query && (
+          <button
+            title="Очистить поиск"
+            onClick={() => set({ query: "", results: [] })}
+          >
+            <X size={16} />
+          </button>
+        )}
       </div>
       <div
         className="tabs"
@@ -170,6 +199,15 @@ export default function ChatList() {
             });
         }}
       >
+        {!list.length && !results.length && (
+          <p className="empty">
+            {query
+              ? "Ничего не найдено"
+              : folder === "Непрочитанные"
+                ? "Все сообщения прочитаны"
+                : "Здесь пока нет чатов"}
+          </p>
+        )}
         <div style={{ height: v.getTotalSize(), position: "relative" }}>
           {v.getVirtualItems().map((i) => {
             const c = list[i.index],
@@ -186,15 +224,7 @@ export default function ChatList() {
                   <button
                     className="result"
                     onClick={() => {
-                      select(m.chat_id);
-                      set({ target: m.id });
-                      td("getChatHistory", {
-                        chat_id: m.chat_id,
-                        from_message_id: m.id,
-                        offset: -10,
-                        limit: 30,
-                        "@extra": { chat_id: m.chat_id },
-                      });
+                      jump(m);
                     }}
                   >
                     <b>{chats[m.chat_id]?.title}</b>

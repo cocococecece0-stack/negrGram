@@ -1,6 +1,25 @@
-# negrGram 1.0.0
+# negrGram 1.1.0
 
 Неофициальный однопользовательский клиент Telegram. Сборка для проверки перед публикацией. Перед распространением проверьте действующие [условия Telegram API](https://core.telegram.org/api/terms), в частности требования к статусу, подтверждениям прочтения и удалению данных. Функции приватности и локального архива могут противоречить этим условиям. Подписание и нотариализация не настроены.
+
+[![Desktop CI](https://github.com/cocococecece0-stack/negrGram/actions/workflows/release.yml/badge.svg)](https://github.com/cocococecece0-stack/negrGram/actions/workflows/release.yml)
+
+## Что нового в 1.1
+
+- Закрепляйте важные чаты кнопкой в заголовке. Закрепления сохраняются на этом компьютере.
+- При смене чатов незаконченный текст остаётся в памяти до закрытия клиента. При ошибке запроса текст возвращается в поле ввода.
+- Поиск по переписке показывает до 50 совпадений. Выбор результата открывает контекст и подсвечивает сообщение.
+- Часы показывают ожидание отправки, одна галочка означает отправку, две означают прочтение по данным TDLib.
+- В оформлении можно выбрать «Север», «Мята», «Закат» или «Ирис» и настроить цвета вручную.
+
+| Сочетание | Действие |
+| --- | --- |
+| Ctrl / ⌘ + K | Поиск по всем чатам |
+| Ctrl / ⌘ + F | Поиск в текущей переписке |
+| Ctrl / ⌘ + , | Настройки |
+| Ctrl / ⌘ + / | Подсказка по клавишам |
+| Shift + Enter | Новая строка |
+| Esc | Закрыть окно, поиск или отменить ответ |
 
 ## Интерфейс
 
@@ -14,7 +33,7 @@
 | **История правок** | **Оформление** |
 | ![История](docs/screenshots/04-history-demo.png) | ![Оформление](docs/screenshots/05-style-demo.png) |
 
-[Настройки приватности и архива](docs/screenshots/06-settings-demo.png) · [Все скриншоты](docs/screenshots)
+[Поиск в переписке](docs/screenshots/08-search-demo.png) · [Настройки приватности и архива](docs/screenshots/06-settings-demo.png) · [Все скриншоты](docs/screenshots)
 
 ## Запуск
 
@@ -40,15 +59,17 @@ npm run tauri build
 
 Артефакты создаются в src-tauri/target/release/bundle. Установка npm выполняет prepare.mjs и копирует системную версию tdjson из prebuilt-tdlib в ресурсы. Не отключайте optional dependencies и lifecycle scripts. Не переносите node_modules между ОС.
 
-Распакуйте проект в корень GitHub-репозитория. В Actions можно вручную запустить Desktop release. Тег v1.0.0 запускает матрицу Windows x64 (NSIS и MSI), macOS Intel/Apple Silicon (DMG), Linux x64 (AppImage) и публикует GitHub Release после успешной сборки всех четырёх вариантов. До отправки тега проверьте установщики ручным запуском workflow. Включите подпись в своём окружении, если она необходима.
+На каждый push в main GitHub Actions запускает Desktop CI. Вкладка Actions содержит установщики для Windows x64, macOS Intel и Apple Silicon, Linux x64, а также снимки интерфейса. Срок хранения артефактов составляет 14 дней. Для pull request выполняются проверки без упаковки. Доступен ручной запуск workflow_dispatch.
+
+Публикация GitHub Release происходит только для тега версии, например v1.1.0, после успешных проверок и сборки всех пяти пакетов. Версии в package.json, Cargo.toml, tauri.conf.json и теге должны совпадать. Релиз включает SHA256SUMS.txt.
 
 ## Linux AppImage из комплекта
 
 Собран на Debian 13 x86_64. Включает tdjson, требует системные GTK3, WebKitGTK 4.1 и совместимую glibc. Например, на Debian 13 установите libwebkit2gtk-4.1-0 и libgtk-3-0t64. При отсутствии FUSE используйте флаг --appimage-extract-and-run.
 
 ```sh
-chmod +x negrGram-1.0.0-linux-x86_64.AppImage
-./negrGram-1.0.0-linux-x86_64.AppImage
+chmod +x negrGram-1.1.0-linux-x86_64.AppImage
+./negrGram-1.1.0-linux-x86_64.AppImage
 ```
 
 ## Данные и ограничения
@@ -70,4 +91,4 @@ chmod +x negrGram-1.0.0-linux-x86_64.AppImage
 
 ## Повторная проверка интерфейса
 
-В Linux после npm run build при наличии Python 3, Chromium и Playwright запустите bash tests/ui.sh. Для установки тестового инструмента отдельно выполните npm install --no-save --package-lock=false playwright@1.62.1. Путь Chromium можно задать переменной CHROMIUM. Скриншоты сохраняются в соседний каталог screenshots1. Используются изолированные события TDLib, виртуальный микрофон и настоящий кодировщик Opus. Скрипт не обращается к Telegram.
+В Linux после npm run build при наличии Python 3, Chromium и Playwright запустите bash tests/ui.sh. Playwright входит в npm ci. Путь Chromium можно задать переменной CHROMIUM. Скриншоты сохраняются в соседний каталог screenshots1. Используются изолированные события TDLib, виртуальный микрофон и настоящий кодировщик Opus. Скрипт не обращается к Telegram.

@@ -1,3 +1,9 @@
+import {
+  HeaderTools,
+  Find,
+  Shortcuts,
+  useKeys,
+} from "./components/ConversationTools";
 import { Stories } from "./components/Stories";
 import { createRoot } from "react-dom/client";
 import { useEffect } from "react";
@@ -66,7 +72,9 @@ function Modal() {
         <button className="float-right" onClick={() => set({ modal: "" })}>
           <X />
         </button>
-        {modal === "settings" ? (
+        {modal === "keys" ? (
+          <Shortcuts />
+        ) : modal === "settings" ? (
           <SettingsModal />
         ) : modal === "style" ? (
           <InterfaceCustomizer />
@@ -89,6 +97,8 @@ function Modal() {
   );
 }
 function Desktop() {
+  useKeys();
+  const find = useApp((s) => s.find);
   const viewer = useApp((s) => s.viewer),
     network = useApp((s) => s.network);
   const current = useApp((s) => s.current),
@@ -150,14 +160,16 @@ function Desktop() {
               </div>
             </>
           )}
+          <HeaderTools />
           <button
-            className={"ml-auto " + (ghost ? "primary" : "")}
+            className={ghost ? "primary" : ""}
             title="Режим призрака"
             onClick={() => update("ghost", !ghost)}
           >
             <Ghost />
           </button>
         </header>
+        {find && <Find key={"search-" + current} />}
         {current ? (
           <MessageList key={current} />
         ) : (

@@ -1,5 +1,10 @@
 import { SlidersHorizontal, Palette } from "lucide-react";
-import { set, update, useAppStore as useApp } from "../store/useAppStore";
+import {
+  configure,
+  set,
+  update,
+  useAppStore as useApp,
+} from "../store/useAppStore";
 export function CustomizeButton() {
   return (
     <button className="custom" onClick={() => set({ modal: "style" })}>
@@ -14,6 +19,26 @@ export default function InterfaceCustomizer() {
   return (
     <>
       <h2>Настроить интерфейс</h2>
+      <div className="themes">
+        {[
+          ["Север", "#258ae0", "#413266"],
+          ["Мята", "#087f78", "#17454a"],
+          ["Закат", "#c24765", "#512b53"],
+          ["Ирис", "#7756d7", "#31245b"],
+        ].map(([title, accent, background]) => (
+          <button
+            key={title}
+            style={{
+              background:
+                "linear-gradient(125deg," + accent + "," + background + ")",
+            }}
+            aria-pressed={s.accent === accent}
+            onClick={() => configure({ accent, background })}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
       {Object.entries({
         glass: ["Плотность стекла", 40, 100],
         blur: ["Размытие фона", 0, 60],

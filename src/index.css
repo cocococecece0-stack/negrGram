@@ -560,3 +560,146 @@ input:disabled {
     max-width: 96%;
   }
 }
+.chat {
+  position: relative;
+}
+.tools,
+.themes,
+.shortcut,
+.row small,
+.hits button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tools {
+  margin-left: auto;
+}
+.tools button,
+header > button,
+.down {
+  padding: 9px;
+  border: var(--line);
+  background-color: #ffffff0c;
+  border-radius: 50%;
+}
+.tools svg,
+header > button svg {
+  width: 19px;
+  height: 19px;
+}
+.tools button:hover,
+.tools [aria-pressed="true"],
+.down:hover {
+  background-color: #ffffff28;
+}
+.shortcut {
+  justify-content: space-between;
+  padding: 15px 0;
+  border-bottom: var(--line);
+}
+kbd,
+.day span {
+  background: #ffffff12;
+  border: var(--line);
+  border-radius: 12px;
+  color: #dae4fa;
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.themes {
+  margin-top: 16px;
+}
+.themes button {
+  flex: 1;
+  font-size: 14px;
+  border: var(--line);
+}
+.themes [aria-pressed="true"] {
+  outline: 2px solid #ffffffae;
+  outline-offset: 1px;
+}
+.day {
+  text-align: center;
+  margin: 10px 0 18px;
+}
+.empty,
+.hits p {
+  text-align: center;
+  padding: 22px 8px;
+}
+.finder {
+  margin: 10px 18px;
+  position: relative;
+  z-index: 2;
+}
+.finder .search,
+.search:focus-within {
+  border-color: var(--accent);
+}
+.search button {
+  padding: 0;
+}
+.hits {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  background: #1b2840;
+  border: var(--line);
+  border-radius: 15px;
+  box-shadow: 0 12px 30px #0509105c;
+  max-height: 45vh;
+  overflow: auto;
+}
+.hits button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 14px;
+}
+.hits button span {
+  flex: 1;
+  text-align: left;
+}
+.down {
+  position: absolute;
+  right: 28px;
+  bottom: 98px;
+  background: #334a70;
+  z-index: 1;
+  box-shadow: 0 4px 18px #040d2655;
+}
+.draft {
+  color: #ffadba;
+}
+.row small svg {
+  color: #a9ceff;
+}
+.highlight {
+  outline: 2px solid #9fdbff;
+  outline-offset: 2px;
+}
+footer .copy {
+  opacity: 0.55;
+}
+footer .copy:hover {
+  opacity: 1;
+}
+blockquote {
+  cursor: pointer;
+}
+.composer button:disabled {
+  opacity: 0.5;
+}
+.composer textarea {
+  line-height: 1.35;
+}
+:focus-visible {
+  outline: 2px solid #96d7ff;
+  outline-offset: 1px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

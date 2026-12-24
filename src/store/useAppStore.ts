@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 export type TD = Record<string, any>;
 export const defaults: TD = {
+  pins: [],
   glass: 84,
   blur: 24,
   scale: 115,
@@ -23,6 +24,13 @@ export const defaults: TD = {
   except: "",
 };
 interface State {
+  drafts: Record<number, string>;
+  find: boolean;
+  hits: TD[];
+  token: string;
+  searching: boolean;
+  highlight?: number;
+
   vault?: boolean;
   viewer: number;
   stories: TD;
@@ -50,6 +58,11 @@ interface State {
 }
 export const useAppStore = create<State>(() => ({
   viewer: 0,
+  drafts: {},
+  find: false,
+  hits: [],
+  token: "",
+  searching: false,
   stories: {},
   network: "",
   calls: [],
@@ -71,6 +84,17 @@ export const useAppStore = create<State>(() => ({
   action: {},
 }));
 export const { getState: get, setState: set } = useAppStore;
+const outgoing = new Map<string, { id: number; text: string }>();
+export function restore(id: number, text: string) {
+  const old = get().drafts[id];
+  draft(id, old ? text + "\n" + old : text);
+}
+function finish(token: string, failed: boolean) {
+  const d = outgoing.get(token);
+  if (!d) return;
+  outgoing.delete(token);
+  if (failed) restore(d.id, d.text);
+}
 export const td = (type: string, data: TD = {}) => {
   const privacy = get().settings;
   if (
@@ -80,12 +104,24 @@ export const td = (type: string, data: TD = {}) => {
       (privacy.typing && type === "sendChatAction"))
   )
     return Promise.resolve();
-  return invoke("request", { q: { "@type": type, ...data } }).catch((e) =>
-    set({ error: String(e) }),
-  );
+  const token = type === "sendMessage" ? crypto.randomUUID() : "";
+  if (token) {
+    outgoing.set(token, {
+      id: data.chat_id,
+      text: data.input_message_content.text.text,
+    });
+    data = { ...data, "@extra": { sent: token } };
+  }
+  return invoke("request", { q: { "@type": type, ...data } }).catch((e) => {
+    finish(token, true);
+    set({ error: String(e) });
+  });
 };
 export function update(key: string, value: any) {
-  const settings = { ...get().settings, [key]: value };
+  configure({ [key]: value });
+}
+export function configure(patch: TD) {
+  const settings = { ...get().settings, ...patch };
   set({ settings });
   td("settings", { value: settings });
 }
@@ -103,9 +139,33 @@ export function older(from_message_id = 0) {
     ...(from_message_id ? { message_id: from_message_id } : {}),
   });
 }
+export function draft(id: number, text: string) {
+  set((s) => {
+    const drafts = { ...s.drafts };
+    if (text) drafts[id] = text;
+    else delete drafts[id];
+    return { drafts };
+  });
+}
+export function jump(m: TD) {
+  if (get().current !== m.chat_id) select(m.chat_id);
+  set({ target: m.id, highlight: m.id, find: false, query: "", results: [] });
+  if (!get().messages.some((x) => x.id === m.id)) {
+    merge([m]);
+    td("getChatHistory", {
+      chat_id: m.chat_id,
+      from_message_id: m.id,
+      offset: -12,
+      limit: 35,
+      "@extra": { chat_id: m.chat_id, context: true },
+    });
+  }
+}
 export function select(current: number) {
   set({
     current,
+    find: false,
+    highlight: undefined,
     reply: undefined,
     target: undefined,
     messages: [],
@@ -208,6 +268,12 @@ function event(v: TD) {
       break;
 
     case "error":
+      if (v["@extra"]?.find) {
+        if (v["@extra"].find === s.token)
+          set({ searching: false, hits: [], error: v.message });
+        break;
+      }
+      finish(v["@extra"]?.sent, true);
       if (v["@extra"] !== "load" && v.code !== 404) set({ error: v.message });
       break;
     case "updateAuthorizationState": {
@@ -239,6 +305,9 @@ function event(v: TD) {
     case "updateChatLastMessage":
       chat(c, { last_message: v.last_message });
       break;
+    case "updateChatReadOutbox":
+      chat(c, { last_read_outbox_message_id: v.last_read_outbox_message_id });
+      break;
     case "updateChatReadInbox":
       chat(c, { unread_count: v.unread_count });
       break;
@@ -268,12 +337,20 @@ function event(v: TD) {
         });
       break;
     case "message":
-      if (active) merge([v]);
+      finish(v["@extra"]?.sent, false);
+      if (active) {
+        merge([v]);
+        if (v["@extra"] === "jump") jump(v);
+      }
       break;
     case "messages":
       if (active || v["@extra"]?.chat_id === s.current) {
         merge(v.messages);
-        if (!s.messages.some((x) => !x.deleted_at) && document.hasFocus())
+        if (
+          !v["@extra"]?.context &&
+          !s.messages.some((x) => !x.deleted_at) &&
+          document.hasFocus()
+        )
           read(v.messages[0]);
       }
       break;
@@ -292,6 +369,11 @@ function event(v: TD) {
       break;
     case "foundChatMessages":
     case "foundMessages":
+      if (v["@extra"]?.find) {
+        if (v["@extra"].find === s.token)
+          set({ hits: v.messages, searching: false });
+        break;
+      }
       if (v["@extra"] === "calls") set({ calls: v.messages });
       else if (v["@extra"] === s.query) set({ results: v.messages });
       break;

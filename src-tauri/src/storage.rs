@@ -198,7 +198,7 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
                     {
                         cache(&t, &m["last_message"])?;
                     }
-                    v = json!({"@type":"chat","id":chat,"title":m["title"],"type":m["type"],"photo":m["photo"],"unread_count":m["unread_count"],"last_message":m["last_message"]});
+                    v = json!({"@type":"chat","id":chat,"title":m["title"],"type":m["type"],"photo":m["photo"],"last_read_outbox_message_id":m["last_read_outbox_message_id"],"unread_count":m["unread_count"],"last_message":m["last_message"]});
                 }
                 "messages" | "foundChatMessages" | "foundMessages" => {
                     for m in v["messages"].as_array().into_iter().flatten() {

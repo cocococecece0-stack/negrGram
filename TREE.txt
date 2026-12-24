@@ -8,6 +8,7 @@ docs/screenshots/04-history-demo.png
 docs/screenshots/05-style-demo.png
 docs/screenshots/06-settings-demo.png
 docs/screenshots/07-voice.png
+docs/screenshots/08-search-demo.png
 index.html
 logo.png
 package-lock.json
@@ -80,6 +81,7 @@ src-tauri/tauri.conf.json
 src/App.tsx
 src/components/AuthModal.tsx
 src/components/ChatList.tsx
+src/components/ConversationTools.tsx
 src/components/InterfaceCustomizer.tsx
 src/components/MessageList.tsx
 src/components/SettingsModal.tsx
