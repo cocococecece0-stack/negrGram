@@ -1,5 +1,16 @@
+import { maskPreview } from "../privacy/profile";
 import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
-import { memo, useEffect, useRef, useState } from "react";
+import { remoteDraft, positionIn, orderChats } from "../workspace/chatOrder";
+import {
+  SelectionTools,
+  menuAt,
+  type MenuTarget,
+} from "../workspace/ChatSelection";
+import { toggleId } from "../workspace/model";
+import { useText } from "../workspace/useText";
+import { visibleChat, ids } from "../workspace/model";
+import { Command, Focus } from "lucide-react";
+import { memo, useMemo, useEffect, useRef, useState } from "react";
 import { useAvatar } from "../store/media";
 import { avatarFile, avatarInitials } from "../store/mediaFiles";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -34,7 +45,7 @@ import {
   isOnline,
   muted,
 } from "./chatPresentation";
-import { CustomizeButton } from "./InterfaceCustomizer";
+import { CustomizeButton } from "./CustomizeButton";
 export const time = (t: number) =>
   new Date(t * 1000).toLocaleTimeString("ru", {
     hour: "2-digit",
@@ -93,9 +104,21 @@ function previewTime(date: number) {
     month: "short",
   });
 }
-const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
-  const pinned = useApp((s) => s.settings.pins.includes(c.id)),
-    draft = useApp((s) => s.drafts[c.id]);
+const Row = memo(function Row({
+  c,
+  now,
+  selected,
+}: {
+  c: TD;
+  now: number;
+  selected: boolean;
+}) {
+  const t = useText();
+  const pinned = useApp(
+      (s) =>
+        s.settings.pins.includes(c.id) || !!positionIn(c, s.folder)?.is_pinned,
+    ),
+    draft = useApp((s) => s.drafts[c.id]) || remoteDraft(c);
   const active = useApp((s) => s.current === c.id),
     action = useApp((s) => s.action[c.id]);
   const user = useApp((s) => s.userDetails[c.type?.user_id]),
@@ -106,6 +129,8 @@ const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
         s.users[c.last_message?.sender_id?.user_id] ||
         s.chats[c.last_message?.sender_id?.chat_id]?.title,
     );
+  const rowText = useText();
+  const masked = useApp((s) => maskPreview(s.settings, c.id, now));
   const groupChat =
     ["chatTypeBasicGroup", "chatTypeSupergroup"].includes(c.type?.["@type"]) &&
     !c.type?.is_channel;
@@ -113,7 +138,11 @@ const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
 
   return (
     <button
-      className={"row " + (active ? "active" : "")}
+      data-chat-id={c.id}
+      aria-pressed={selected || undefined}
+      className={
+        "row " + (active ? "active" : "") + (selected ? " bulk-selected" : "")
+      }
       onClick={() => select(c.id)}
       aria-current={active ? "true" : undefined}
     >
@@ -140,17 +169,19 @@ const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
           )}
         </div>
         <p className="truncate">
-          {draft && !active ? (
+          {masked ? (
+            rowText("pMasked")
+          ) : draft && !active ? (
             <>
-              <span className="draft">Черновик: </span>
+              <span className="draft">{t("draft")}: </span>
               {draft}
             </>
           ) : (
-            action ||
+            (action === "печатает…" ? t("typing") : action) ||
             (c.last_message ? (
               <>
                 {outgoing ? (
-                  <span className="sender-prefix">Вы: </span>
+                  <span className="sender-prefix">{t("you")}: </span>
                 ) : groupChat && sender ? (
                   <span className="sender-prefix">{sender}: </span>
                 ) : null}
@@ -191,12 +222,31 @@ const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
   );
 });
 export default function ChatList() {
+  const t = useText(),
+    prefs = useApp((s) => s.settings),
+    users = useApp((s) => s.userDetails);
+  const allowed = useMemo(() => ids(prefs.focusAllowed), [prefs.focusAllowed]);
+  const [selected, choose] = useState<number[]>([]),
+    [menu, showMenu] = useState<MenuTarget | null>(null);
+  const toggle = (id: number) => choose((old) => toggleId(old, id)),
+    close = () => {
+      choose([]);
+      showMenu(null);
+    };
+  const rowHeight = typeof prefs.rowHeight === "number" ? prefs.rowHeight : 64;
   const pins: number[] = useApp((s) => s.settings.pins);
   const chats = useApp((s) => s.chats),
     folder = useApp((s) => s.folder),
     folders = useApp((s) => s.folders),
     query = useApp((s) => s.query),
-    results = useApp((s) => s.results);
+    resultRows = useApp((s) => s.results);
+  const results = useMemo(
+    () =>
+      resultRows.filter((m) =>
+        visibleChat(m.chat_id, prefs.focusMode, allowed),
+      ),
+    [resultRows, prefs.focusMode, allowed],
+  );
   const ref = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -212,25 +262,29 @@ export default function ChatList() {
     }, 350);
     return () => clearTimeout(timeout);
   }, [query]);
-  const list = Object.values(chats)
-    .filter(
-      (c) =>
-        c.title?.toLowerCase().includes(query.toLowerCase()) &&
-        (query || inFolder(c, folder, folders)),
-    )
-    .sort(
-      (a, b) =>
-        Number(pins.includes(b.id)) - Number(pins.includes(a.id)) ||
-        (b.last_message?.date || 0) - (a.last_message?.date || 0),
-    );
+  const list = useMemo(
+    () =>
+      Object.values(chats)
+        .filter(
+          (c) =>
+            visibleChat(c.id, prefs.focusMode, allowed) &&
+            c.title?.toLowerCase().includes(query.toLowerCase()) &&
+            (query || inFolder(c, folder, folders, users)),
+        )
+        .sort((a, b) => orderChats(a, b, folder, pins)),
+    [chats, query, folder, folders, pins, users, prefs.focusMode, allowed],
+  );
   const v = useVirtualizer({
     count: list.length + results.length,
     getScrollElement: () => ref.current,
-    estimateSize: () => 68,
+    estimateSize: () => rowHeight + 4,
     getItemKey: (i) =>
       list[i]?.id ?? "result-" + results[i - list.length]?.id + "-" + i,
     overscan: 6,
   });
+  useEffect(() => {
+    v.measure();
+  }, [rowHeight, v]);
   useEffect(() => {
     ref.current?.scrollTo(0, 0);
   }, [folder, query, pins]);
@@ -241,13 +295,20 @@ export default function ChatList() {
           <Send size={18} />
         </span>{" "}
         <span>negrGram</span>
+        <button
+          className="brand-command"
+          title={t("commands")}
+          onClick={() => set({ modal: "commands" })}
+        >
+          <Command size={16} />
+        </button>
       </h1>
       <div className="search">
         <Search size={19} />
         <input
           value={query}
           onChange={(e) => set({ query: e.target.value, results: [] })}
-          placeholder="Поиск чатов и сообщений"
+          placeholder={t("search")}
         />
         {query && (
           <button
@@ -292,7 +353,16 @@ export default function ChatList() {
                   });
               }}
             >
-              {f?.name?.text?.text || k}
+              {f?.name?.text?.text ||
+                (
+                  {
+                    Все: t("allTab"),
+                    Непрочитанные: t("unread"),
+                    Группы: t("groups"),
+                    Каналы: t("channels"),
+                  } as Record<string, string>
+                )[k] ||
+                k}
               {count > 0 && (
                 <span className="folder-count">
                   {count > 99 ? "99+" : count}
@@ -302,7 +372,40 @@ export default function ChatList() {
           );
         })}
       </div>
+      <SelectionTools
+        selected={selected}
+        menu={menu}
+        showMenu={showMenu}
+        toggle={toggle}
+        close={close}
+      />
       <div
+        onContextMenu={(e) => {
+          const row = (e.target as Element).closest<HTMLElement>(
+            "[data-chat-id]",
+          );
+          if (row) {
+            e.preventDefault();
+            const rect = row.getBoundingClientRect();
+            showMenu({
+              chat: Number(row.dataset.chatId),
+              ...menuAt(
+                e.clientX || rect.left + 16,
+                e.clientY || rect.top + 16,
+              ),
+            });
+          }
+        }}
+        onClickCapture={(e) => {
+          const row = (e.target as Element).closest<HTMLElement>(
+            "[data-chat-id]",
+          );
+          if (row && (selected.length || e.metaKey || e.ctrlKey)) {
+            e.stopPropagation();
+            e.preventDefault();
+            toggle(Number(row.dataset.chatId));
+          }
+        }}
         className="scroll"
         ref={ref}
         onScroll={(e) => {
@@ -311,7 +414,12 @@ export default function ChatList() {
             td("loadChats", {
               chat_list: folders.some((f) => String(f.id) === folder)
                 ? { "@type": "chatListFolder", chat_folder_id: Number(folder) }
-                : { "@type": "chatListMain" },
+                : {
+                    "@type":
+                      folder === "Архив Telegram"
+                        ? "chatListArchive"
+                        : "chatListMain",
+                  },
               limit: 100,
               "@extra": "load",
             });
@@ -319,11 +427,17 @@ export default function ChatList() {
       >
         {!list.length && !results.length && (
           <p className="empty">
-            {query
-              ? "Ничего не найдено"
-              : folder === "Непрочитанные"
-                ? "Все сообщения прочитаны"
-                : "Здесь пока нет чатов"}
+            {prefs.focusMode && !query ? (
+              <button onClick={() => set({ modal: "focus" })}>
+                {t("focusEmpty")}
+              </button>
+            ) : query ? (
+              t("empty")
+            ) : folder === "Непрочитанные" ? (
+              "Все сообщения прочитаны"
+            ) : (
+              "Здесь пока нет чатов"
+            )}
           </p>
         )}
         <div style={{ height: v.getTotalSize(), position: "relative" }}>
@@ -337,7 +451,7 @@ export default function ChatList() {
                 style={{ transform: "translateY(" + i.start + "px)" }}
               >
                 {c ? (
-                  <Row c={c} now={now} />
+                  <Row c={c} now={now} selected={selected.includes(c.id)} />
                 ) : (
                   <button
                     className="result"
@@ -354,6 +468,15 @@ export default function ChatList() {
           })}
         </div>
       </div>
+      {prefs.focusMode && (
+        <button
+          className="ws-focus-pill"
+          onClick={() => set({ modal: "focus" })}
+        >
+          <Focus size={16} />
+          {t("focus")} · {allowed.length}
+        </button>
+      )}
       <CustomizeButton />
     </LiquidGlassPanel>
   );

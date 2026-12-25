@@ -6,12 +6,9 @@ import {
   MAX_WALLPAPER_BYTES,
 } from "../src/glass/theme";
 it("uses Telegram-style palette and compact defaults", () => {
-  expect(Object.keys(themes)).toEqual([
-    "Night",
-    "Tinted",
-    "OLED",
-    "Classic Blue",
-  ]);
+  expect(Object.keys(themes)).toEqual(
+    expect.arrayContaining(["Night", "Tinted", "OLED", "Classic Blue"]),
+  );
   expect(themeVariables({ theme: "OLED" })).toMatchObject({
     bg: "#080808",
     blur: "22px",
@@ -34,9 +31,10 @@ it("disables compositing and clamps invalid settings in performance mode", () =>
   ).toMatchObject({ blur: "0px", accent: themes.Night.accent });
 });
 it("accepts bounded local raster data only", () => {
-  expect(wallpaperUrl("data:image/png;base64,aGVsbG8=")).toBe(
-    "data:image/png;base64,aGVsbG8=",
-  );
+  const pixel =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+  expect(wallpaperUrl(pixel)).toBe(pixel);
+  expect(wallpaperUrl("data:image/png;base64,aGVsbG8=")).toBe("");
   expect(wallpaperUrl("https://example.com/image.png")).toBe("");
   expect(wallpaperUrl("data:image/svg+xml;base64,aGVsbG8=")).toBe("");
   expect(

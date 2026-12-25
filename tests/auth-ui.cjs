@@ -4,7 +4,10 @@ const assert = require("node:assert/strict");
 module.exports = async (context) => {
   const page = await context.newPage();
   try {
-    await page.goto("http://127.0.0.1:4296/?authProbe");
+    await page.goto(
+      new URL("?authProbe", process.env.UI_URL || "http://127.0.0.1:4296/")
+        .href,
+    );
     const form = page.locator("form.auth");
     const submit = form.getByRole("button");
     const state = (step) =>

@@ -1,12 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod account_slots;
 mod avatars;
+mod export_source;
+mod ipc;
+mod logout;
+mod message_actions;
 mod models;
+mod portable;
+mod privacy_settings;
 mod security;
 mod session;
+mod startup;
 mod storage;
 mod tdlib;
+mod theme_settings;
 mod transfer;
+mod updates;
 mod vault;
+mod workspace_settings;
+mod workspace_vault;
 use models::*;
 use session::Session;
 use std::sync::{mpsc, Mutex};
@@ -45,17 +57,8 @@ fn request(
         }
         return Ok(());
     }
-    if matches!(kind(&q), "sendMessage" | "editMessageText")
-        && (kind(&q["input_message_content"]) != "inputMessageText"
-            || q["input_message_content"]["text"]["text"]
-                .as_str()
-                .is_none())
-    {
-        return Err("Недопустимый запрос".into());
-    }
-    if kind(&q) == "editMessageText" && (id(&q["chat_id"]) == 0 || id(&q["message_id"]) <= 0) {
-        return Err("Недопустимое сообщение для редактирования".into());
-    }
+    let mut q = ipc::validated(message_actions::validated(q)?)?;
+    q["@gateEpoch"] = serde_json::json!(g.epoch);
     client.0.send(q).map_err(|e| e.to_string())
 }
 #[tauri::command]
@@ -126,6 +129,10 @@ fn show(app: &tauri::AppHandle) {
     }
 }
 fn quit(app: &tauri::AppHandle) {
+    // Do not replace a pending Telegram logout with a local close.
+    if app.state::<security::Guard>().lock().unwrap().logging_out {
+        return;
+    }
     if app
         .state::<Mutex<Option<mpsc::Receiver<Json>>>>()
         .lock()
@@ -149,6 +156,7 @@ fn main() {
     let (tx, rx) = mpsc::channel();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .setup(|app| {
             use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
             let base = app.path().app_local_data_dir()?;
@@ -158,6 +166,7 @@ fn main() {
             let media = avatars::media_root(&base, gate.session.slot)?;
             app.asset_protocol_scope().allow_directory(media, true)?;
             app.manage(avatars::Registry::default());
+            app.manage(export_source::Registry::default());
             app.manage(Mutex::new(gate));
             security::watch(app.handle().clone());
             let menu = MenuBuilder::new(app)
@@ -239,6 +248,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             vault::archived_media,
             avatars::avatar_data,
+            logout::logout,
+            startup::startup,
+            updates::open_releases,
+            updates::verify_installer,
+            vault::export_archive,
             request,
             start,
             glass,

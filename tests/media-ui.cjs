@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 module.exports = async (context) => {
   const p = await context.newPage();
   try {
-    await p.goto("http://127.0.0.1:4296/");
+    await p.goto(process.env.UI_URL || "http://127.0.0.1:4296/");
     const row = (name) =>
       p.locator(".row").filter({ has: p.getByText(name, { exact: true }) });
     const first = row("Алексей Орлов");

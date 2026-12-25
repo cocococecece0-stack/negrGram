@@ -1,0 +1,213 @@
+#root .panel.style {
+  width: min(620px, 94vw);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  padding: 20px 22px;
+  max-height: calc(100% - 22px);
+}
+#root .style > .float-right {
+  position: absolute;
+  right: 16px;
+  top: 15px;
+}
+.studio-heading small {
+  color: var(--accent);
+  font-weight: 650;
+  letter-spacing: 0.035em;
+  font-size: 11px;
+}
+#root .studio-heading h2 {
+  font-size: 21px;
+  margin: 1px 0 13px;
+}
+.studio-tabs,
+.studio-classics,
+.studio-files > div {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.studio-tabs {
+  border-bottom: var(--line);
+  margin-bottom: 10px;
+}
+.studio-tabs button {
+  padding: 6px 12px;
+  color: var(--muted);
+  border-radius: 8px 8px 0 0;
+  font-size: 13px;
+  border-bottom: 2px solid transparent;
+}
+.studio-tabs button[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  background: var(--hover);
+}
+.studio-content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 0;
+  padding: 1px 2px;
+}
+.studio-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.studio-presets button {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: stretch;
+  padding: 3px;
+  line-height: 1.2;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 10.5px;
+}
+.studio-presets button[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+.studio-sample {
+  height: 38px;
+  border: 1px solid;
+  border-radius: 5px;
+  position: relative;
+  overflow: hidden;
+}
+.studio-sample i {
+  position: absolute;
+  left: 9%;
+  top: 20%;
+  border-radius: 4px 4px 4px 1px;
+  height: 7px;
+  width: 43%;
+}
+.studio-sample i + i {
+  left: auto;
+  right: 9%;
+  top: 57%;
+  border-radius: 4px 4px 1px 4px;
+  width: 55%;
+}
+.studio-sample svg {
+  position: absolute;
+  right: 2px;
+  top: 1px;
+}
+.studio-classics {
+  border-bottom: var(--line);
+  padding: 7px 0;
+  flex-wrap: wrap;
+}
+.studio-classics button {
+  padding: 4px 7px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.studio-classics i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.studio-classics [aria-pressed="true"] {
+  color: var(--text);
+  background: var(--hover);
+}
+#root .studio-content > label {
+  padding: 4px 0;
+  margin: 3px 0;
+  font-size: 13px;
+}
+.studio-note {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+#root .studio-slider {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) 40px minmax(80px, 42%);
+  gap: 8px;
+}
+.studio-slider output {
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+#root .studio-slider input[type="range"] {
+  width: 100%;
+}
+.studio-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  border-top: var(--line);
+  margin-top: 7px;
+}
+#root .studio-colors label {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  gap: 2px;
+  align-items: flex-start;
+  padding: 3px 0;
+}
+#root .studio-colors input {
+  width: 53px;
+  height: 25px;
+}
+.studio-files {
+  padding: 8px 0 16px;
+}
+.studio-files p {
+  margin: 5px 0 12px;
+  max-width: 46ch;
+}
+.studio-files button {
+  border: var(--line);
+  font-size: 13px;
+}
+.studio-hint {
+  display: block;
+  margin-top: 5px;
+  color: var(--accent);
+}
+@media (max-width: 520px) {
+  .studio-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .studio-tabs button {
+    padding: 6px;
+  }
+  .studio-note {
+    font-size: 10px;
+  }
+}
+.studio-walls {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 5px 0;
+}
+.studio-walls button {
+  gap: 5px;
+  padding: 4px 7px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.studio-walls [aria-pressed="true"] {
+  background: var(--hover);
+  color: var(--text);
+}
+.studio-walls i {
+  width: 24px;
+  height: 17px;
+  border-radius: 4px;
+  background-size: cover;
+  border: var(--line);
+}

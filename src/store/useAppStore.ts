@@ -1,3 +1,5 @@
+import { presentEvent, placeholder, ephemeral } from "../features/messages/presentationPolicy";
+import { exportableChat, exportableMessage } from "./exportPrivacy";
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -9,6 +11,11 @@ import {
 } from "./session";
 import { updateFilePath, type FilePaths } from "./mediaFiles";
 import { migrateTheme } from "../glass/theme";
+import { resolveAction, cancelActions } from "../features/messages/actionBus";
+import { remapMarks, type Mark } from "../features/messages/text";
+import { trackFile, bytes, type FileState } from "../workspace/mediaCatalog";
+import { applySplit, type SplitState } from "../workspace/splitModel";
+import type { Entry } from "../workspace/model";
 export type TD = Record<string, any>;
 export const defaults: TD = {
   pins: [],
@@ -23,18 +30,22 @@ export const defaults: TD = {
   background: "#101b26",
   performance: "Баланс",
   ghost: false,
-  unread: true,
-  onReply: false,
-  typing: true,
-  freeze: true,
-  stories: true,
-  silent: true,
+  ghostLevel: "GHOST", ghostQuiet: true, ghostMask: true, ghostExcept: "",
+  ghostSchedule: false, ghostStart: "22:00", ghostEnd: "07:00",
+  archiveDays: 0, archiveMB: 0, archiveMedia: false, archiveAntiDelete: true, archiveAntiEdit: true,
+  notificationMode: "system",
   archive: false,
   personal: false,
   except: "",
 };
 interface State {
+  fileTransfers:Map<number,FileState>;
+  cacheStats?:{size:number;count:number};
+  split:SplitState|null;
+  workspaceEntries: Entry[];
+  commandToken: string;
   security: TD;
+  logoutPending: boolean;
   switching: number | null;
   timeline: TD[];
   archiveToken: string;
@@ -42,6 +53,7 @@ interface State {
   busy: boolean;
 
   drafts: Record<number, string>;
+  draftMarks: Record<number, Mark[]>;
   find: boolean;
   hits: TD[];
   token: string;
@@ -54,7 +66,7 @@ interface State {
   story?: TD;
   network: string;
   reply?: TD;
-  editing?: { chat_id: number; id: number; text: string; token?: string };
+  editing?: { chat_id: number; id: number; text: string; entities?: Mark[]; token?: string };
   target?: number;
   calls: TD[];
   auth: string;
@@ -79,7 +91,11 @@ interface State {
   action: TD;
 }
 export const useAppStore = create<State>(() => ({
+  fileTransfers:new Map(),
+  split:null,
+  workspaceEntries: [], commandToken: "",
   security: { locked: true, slot: 1 },
+  logoutPending:false,
   switching: null,
   timeline: [],
   archiveToken: "",
@@ -87,6 +103,7 @@ export const useAppStore = create<State>(() => ({
   busy: false,
   viewer: 0,
   drafts: {},
+  draftMarks: {},
   find: false,
   hits: [],
   token: "",
@@ -116,7 +133,7 @@ export const useAppStore = create<State>(() => ({
   action: {},
 }));
 export const { getState: get, setState: set } = useAppStore;
-const outgoing = new Map<string, { id: number; text: string }>();
+const outgoing = new Map<string, { id: number; text: string; entities?: Mark[]; reply?: TD }>();
 export function restore(id: number, text: string) {
   const old = get().drafts[id];
   draft(id, old ? text + "\n" + old : text);
@@ -125,7 +142,13 @@ function finish(token: string, failed: boolean) {
   const d = outgoing.get(token);
   if (!d) return;
   outgoing.delete(token);
-  if (failed) restore(d.id, d.text);
+  if (failed) {
+    const old=get().drafts[d.id] || "", oldMarks=get().draftMarks[d.id] || [];
+    restore(d.id,d.text);
+    if(d.entities?.length) set(s=>({draftMarks:{...s.draftMarks,[d.id]:[...d.entities!,...oldMarks.map(m=>({...m,offset:m.offset+d.text.length+1}))]}}));
+    if(d.reply && !old && get().current===d.id && !get().reply && !get().editing && get().messages.some(m=>m.id===d.reply?.id && !m.deleted_at && !ephemeral(m)))
+      set({reply:d.reply});
+  }
 }
 const currentSession = () => sessionOf(get().security);
 // The native switch either fails without changing the session, or commits
@@ -139,6 +162,15 @@ function deliver(source: Session | null, apply: () => void) {
     return;
   }
   apply();
+}
+export async function logoutProfile(){
+  const session=currentSession(),state=get();
+  if(!session || state.auth!=="Ready" || state.security.locked || state.switching!==null || state.logoutPending) return;
+  set({logoutPending:true,error:""});
+  try{
+    const confirmed=await invoke<boolean>("logout",{session});
+    if(!confirmed) deliver(session,()=>set({logoutPending:false}));
+  }catch(e){deliver(session,()=>set({logoutPending:false,error:String(e)}));}
 }
 export async function switchAccount(slot: number) {
   const session = currentSession();
@@ -180,19 +212,12 @@ export const td = (
   if (type === "switch") return switchAccount(data.slot);
   const session = currentSession();
   if (!session || get().switching !== null) return Promise.resolve();
-  const privacy = get().settings;
-  if (
-    privacy.ghost &&
-    ((privacy.stories && ["openStory", "closeStory"].includes(type)) ||
-      (privacy.silent && type === "openMessageContent") ||
-      (privacy.typing && type === "sendChatAction"))
-  )
-    return Promise.resolve();
   const token = type === "sendMessage" ? crypto.randomUUID() : "";
   if (token) {
     outgoing.set(token, {
       id: data.chat_id,
       text: data.input_message_content.text.text,
+      entities:data.input_message_content.text.entities, reply:data.reply_to?get().reply:undefined,
     });
     data = { ...data, "@extra": { sent: token } };
   }
@@ -238,6 +263,7 @@ export function editMessage(message: TD) {
       chat_id: message.chat_id,
       id: message.id,
       text: message.content.text.text,
+      entities: message.content.text.entities,
     },
     reply: undefined,
   });
@@ -264,7 +290,7 @@ export function submitEdit() {
       message_id: edit.id,
       input_message_content: {
         "@type": "inputMessageText",
-        text: { "@type": "formattedText", text: edit.text },
+        text: { "@type": "formattedText", text: edit.text, entities: edit.entities || [] },
       },
       "@extra": { edit: token },
     },
@@ -307,7 +333,10 @@ export function draft(id: number, text: string) {
     const drafts = { ...s.drafts };
     if (text) drafts[id] = text;
     else delete drafts[id];
-    return { drafts };
+    const draftMarks = { ...s.draftMarks };
+    const marks = remapMarks(s.drafts[id] || "", text, draftMarks[id]);
+    if (marks.length) draftMarks[id] = marks; else delete draftMarks[id];
+    return { drafts, draftMarks };
   });
 }
 export function jump(m: TD) {
@@ -353,26 +382,30 @@ export function body(c: TD = {}): string {
   return (
     c.text?.text ||
     c.caption?.text ||
-    c.document?.file_name ||
+    c.document?.file_name || c.poll?.question?.text || c.audio?.title ||
     (
       {
+        messageUnsupportedEphemeral:"Временное сообщение",
         messagePhoto: "Фотография",
         messageVoiceNote: "Голосовое сообщение",
         messageCall: "Звонок",
         messageSticker: "Стикер",
-        messageVideo: "Видео",
+        messageVideo: "Видео", messageAnimation: "GIF", messageAudio: "Аудио", messagePoll: "Опрос",
       } as TD
     )[c["@type"]] ||
     "Вложение"
   );
 }
 export function read(m: TD) {
-  if (m && !m.deleted_at)
-    td("viewMessages", {
-      chat_id: m.chat_id,
-      message_ids: [m.id],
-      force_read: true,
-    });
+  const s = get();
+  if (!m || m.deleted_at || m.is_outgoing || m.chat_id!==s.current || s.security.locked || s.modal || s.viewer || s.mediaId || s.switching!==null || document.visibilityState!=="visible" || !document.hasFocus() || document.querySelector?.('dialog[open], [aria-modal="true"]')) return false;
+  td("viewMessages", {chat_id:m.chat_id,message_ids:[m.id],force_read:true});
+  return true;
+}
+export function markCurrentRead() {
+  const s = get(), m = s.chats[s.current]?.last_message;
+  if (!s.current || !m?.id || m.chat_id !== s.current || s.security.locked || s.switching !== null) return;
+  return td("viewMessages", { chat_id: s.current, message_ids: [m.id], force_read: true });
 }
 function merge(list: TD[], remove = 0) {
   const state = get(),
@@ -392,10 +425,16 @@ export function load(chat_list: TD = { "@type": "chatListMain" }) {
   td("getChats", { chat_list, limit: 100, "@extra": chat_list.chat_folder_id });
 }
 function event(v: TD) {
+  v = presentEvent(v);
+  if (resolveAction(v)) return;
   const k = v["@type"],
     s = get(),
     c = v.chat_id,
     active = s.current === c;
+  if(s.split && !s.security.locked && s.switching===null){
+    const next=applySplit(s.split,v);if(next!==s.split)set({split:next});
+  }
+  if(v["@extra"]?.action==="split")return;
   if (v["@extra"]?.exportId) {
     const job = pendingPages.get(v["@extra"].exportId);
     if (job) {
@@ -405,6 +444,27 @@ function event(v: TD) {
     return;
   }
   switch (k) {
+    case "storageStatisticsFast":
+      if(v["@extra"]==="cacheStats")set({cacheStats:{size:bytes(v.files_size),count:bytes(v.file_count)}});
+      break;
+    case "workspaceSnapshot":
+      if (Array.isArray(v.entries)) set({ workspaceEntries: v.entries });
+      break;
+    case "users":
+      if (s.modal === "commands" && s.commandToken && s.commandToken === v["@extra"]?.contacts)
+        for (const user_id of (v.user_ids || []).slice(0, 12)) if (!s.userDetails[user_id]) td("getUser", { user_id });
+      break;
+    case "logoutRejected":
+      set({logoutPending:false,error:"Telegram не подтвердил выход. Сеанс сохранён."});
+      break;
+    case "refreshAfterLock":
+      set({ authPending: null, busy:false, editing:undefined, searching:false, history:[],timeline:[],results:[],messages:[] });
+      td("refreshAfterLock");
+      if(s.auth==="Ready"){
+        td("getChats",{chat_list:{"@type":"chatListMain"},limit:100,"@extra":"refreshChats"});
+        td("getMe",{"@extra":"me"});if(s.current) older();
+      }
+      break;
     case "timeline":
       if (s.archiveToken === v.token) set({ timeline: v.items });
       break;
@@ -454,6 +514,11 @@ function event(v: TD) {
       break;
 
     case "error":
+      if(v["@extra"]?.contacts || v["@extra"]?.openCommand) {
+        if(s.modal==="commands" && v["@extra"]?.openCommand===s.commandToken)
+          set({error:String(v.message||"Telegram search failed")});
+        break;
+      }
       if (v["@extra"]?.edit) {
         finishEdit(v["@extra"].edit, String(v.message));
         break;
@@ -493,7 +558,9 @@ function event(v: TD) {
     }
     case "chat":
       chat(v.id, v);
-      if (v["@extra"] === "saved") select(v.id);
+      if (v["@extra"] === "saved" || (s.modal === "commands" && s.commandToken && s.commandToken === v["@extra"]?.openCommand)) {
+        set({ modal: "" }); select(v.id);
+      }
       break;
     case "user":
       set({
@@ -544,9 +611,29 @@ function event(v: TD) {
         },
       });
       break;
-    case "updateChatLastMessage":
-      chat(c, { last_message: v.last_message });
+    case "updateChatDraftMessage":
+      if (!v.message_thread_id) chat(c,{draft_message:v.draft_message,...(Array.isArray(v.positions)?{positions:v.positions}:{})});
       break;
+    case "updateChatPosition": {
+      const p=v.position, old=s.chats[c]?.positions;
+      if(!p?.list) break;
+      const key=(l:TD)=>String(l?.["@type"])+":"+String(l?.chat_folder_id??"");
+      const next=(Array.isArray(old)?old:[]).filter((x:TD)=>key(x.list)!==key(p.list));
+      if(String(p.order)!=="0")next.push(p);
+      chat(c,{positions:next});break;
+    }
+    case "updateChatLastMessage":
+      chat(c, { last_message: v.last_message,...(Array.isArray(v.positions)?{positions:v.positions}:{}) });
+      break;
+    case "updateChatHasProtectedContent":
+    case "updateChatMessageAutoDeleteTime": {
+      const key=k==="updateChatHasProtectedContent"?"has_protected_content":"message_auto_delete_time";
+      chat(c,{[key]:v[key]});
+      if (v[key]) {
+        set({history:[],timeline:[],archiveToken:"",...(active?{messages:s.messages.filter(m=>!m.deleted_at),mediaId:0}:{})});
+      }
+      break;
+    }
     case "updateChatReadOutbox":
       chat(c, { last_read_outbox_message_id: v.last_read_outbox_message_id });
       break;
@@ -571,6 +658,11 @@ function event(v: TD) {
       set({ folders: v.chat_folders });
       break;
     case "chats":
+      if(v["@extra"]?.contacts){
+        if(s.modal==="commands" && s.commandToken===v["@extra"].contacts) for(const chat_id of (v.chat_ids||[]).slice(0,20)) if(!s.chats[chat_id]?.title) td("getChat",{chat_id});
+        break;
+      }
+      if (v["@extra"] === "refreshChats") {for(const chat_id of v.chat_ids || []) td("getChat",{chat_id});break;}
       if (v["@extra"])
         set({
           folders: s.folders.map((f) =>
@@ -579,6 +671,7 @@ function event(v: TD) {
         });
       break;
     case "message":
+      if (v["@extra"]?.action === "jump") { if (s.current === v["@extra"].chat_id && s.chats[v.chat_id]) jump(v); break; }
       if (v["@extra"]?.edit) finishEdit(v["@extra"].edit);
       finish(v["@extra"]?.sent, false);
       if (active) {
@@ -589,14 +682,7 @@ function event(v: TD) {
     case "messages":
       if (active || v["@extra"]?.chat_id === s.current) {
         merge(v.messages);
-        if (
-          !v["@extra"]?.context &&
-          !s.messages.some((x) => !x.deleted_at) &&
-          !positions.has(s.current) &&
-          !s.security.locked &&
-          document.hasFocus()
-        )
-          read(v.messages[0]);
+
       }
       break;
     case "archive":
@@ -627,18 +713,33 @@ function event(v: TD) {
     case "updateNewMessage":
       if (v.message.chat_id === s.current) {
         merge([v.message]);
-        if (
-          document.hasFocus() &&
-          !positions.has(s.current) &&
-          !s.security.locked
-        )
-          read(v.message);
+
       }
       break;
     case "updateMessageSendSucceeded":
     case "updateMessageSendFailed":
       if (v.message.chat_id === s.current) merge([v.message], v.old_message_id);
       if (v.error) set({ error: v.error.message });
+      break;
+    case "updateMessageEphemeralContent": {
+      if (!v.unavailable) {
+        // Re-fetch a fresh TDLib representation rather than restoring an old underlying body.
+        if (active && s.messages.some(m=>m.id===v.message_id && ephemeral(m))) td("getMessage",{chat_id:c,message_id:v.message_id});
+        break;
+      }
+      const isTarget=(m?:TD)=>m?.chat_id===c && m?.id===v.message_id;
+      const redact=(m:TD)=>isTarget(m)?placeholder(m):m;
+      const currentLast=s.chats[c]?.last_message;
+      if(isTarget(currentLast)) chat(c,{last_message:placeholder(currentLast)});
+      set({messages:s.messages.map(redact),hits:s.hits.map(redact),results:s.results.map(redact),timeline:s.timeline.filter(m=>!isTarget(m)),
+        ...(isTarget(s.reply)?{reply:undefined}:{}),
+        ...(s.editing?.chat_id===c && s.editing?.id===v.message_id?{editing:undefined}:{}),
+        ...(active && s.mediaId===v.message_id?{mediaId:0}:{}),
+        ...(s.modal==="history"?{history:[],modal:""}:{})});
+      break;
+    }
+    case "updateMessageInteractionInfo":
+      if (active) set({ messages: s.messages.map(m => m.id === v.message_id ? {...m, interaction_info: v.interaction_info} : m) });
       break;
     case "updateMessageContent":
     case "updateMessageEdited":
@@ -648,34 +749,32 @@ function event(v: TD) {
             m.id === v.message_id
               ? {
                   ...m,
-                  content: v.new_content ?? m.content,
-                  edit_date: v.edit_date || Date.now() / 1000,
+                  content: ephemeral(m) ? m.content : (v.new_content ?? m.content),
+                  edit_date: v.edit_date ?? m.edit_date,
                 }
               : m,
           ),
         });
       break;
     case "updateDeleteMessages":
-      if (active && v.is_permanent && !v.from_cache)
-        set({
-          messages: s.messages.flatMap((m) =>
-            !v.message_ids.includes(m.id)
-              ? [m]
-              : v.retained && !m.self_destruct_type && !m.is_content_secret
-                ? [{ ...m, deleted_at: Date.now() / 1000 }]
-                : [],
-          ),
-        });
+      if (active && v.is_permanent && !v.from_cache) {
+        const removed=new Set<number>(v.message_ids), retained=new Map<number,TD>();
+        for(const m of v.retained_messages || []) if(m.chat_id===c && m.deleted_at && m.can_be_saved===true) retained.set(m.id,m);
+        set({messages:s.messages.flatMap(m=>!removed.has(m.id)?[m]:retained.has(m.id)?[retained.get(m.id)!]:[])});
+      }
       break;
     case "file":
     case "updateFile": {
       const f = v.file || v;
       const files = updateFilePath(s.files, f);
-      if (files !== s.files) set({ files });
+      const fileTransfers=trackFile(s.fileTransfers,f);
+      if (files !== s.files || fileTransfers!==s.fileTransfers) set({ files,fileTransfers });
       break;
     }
   }
 }
+useAppStore.subscribe((s,p)=>{if(s.split&&(s.security.locked||s.switching!==null||s.current===s.split.chat||s.security.generation!==p.security.generation))set({split:null});});
+useAppStore.subscribe((s, p) => { if ((s.security.locked && !p.security.locked) || s.security.generation !== p.security.generation || s.switching !== p.switching) cancelActions(); });
 let started = false;
 async function start(session: Session) {
   if (started) return;
@@ -694,6 +793,7 @@ export async function protect(op: string, pin = "", newPin = "", minutes = 5) {
   const before = currentSession();
   if (get().switching !== null) return false;
   try {
+    if ((op==="panic" || op==="lock") && before) set({ security:{...get().security,locked:true}, error:"", modal:"",viewer:0,mediaId:0 });
     const security = await invoke<TD>("security", { op, pin, newPin, minutes });
     const session = sessionOf(security);
     if (get().switching !== null || (before && !sameSession(before, session)))
@@ -760,9 +860,16 @@ export async function transfer(op: string, data: unknown = null) {
   const session = currentSession();
   if (!session || get().switching !== null) return;
   try {
-    const result = await invoke<TD | null>("transfer", { op, data });
+    const result = await invoke<TD | null>("transfer", { session, op, data });
     deliver(session, () => {
-      if (result && op === "import") configure(result);
+      if (result && op === "import") {
+        const imported={...result}, previous=get().settings;
+        const limits=["archiveDays","archiveMB"];
+        if (limits.some(k=>imported[k]>0 && (previous[k]===0 || imported[k]<previous[k])) && !window.confirm("Импорт уменьшит срок или лимит архива и может необратимо удалить старые сообщения. Применить также эти лимиты?")) {
+          for (const k of limits) delete imported[k];
+        }
+        configure(imported);
+      }
       if (result)
         set({
           error: op === "import" ? "Настройки применены" : "Файл сохранён",
@@ -796,9 +903,11 @@ export async function exportChat(format: string) {
     get().switching === null &&
     !get().security.locked;
   if (!active() || !chat_id || get().busy) return;
+  if (!exportableChat(get().chats[chat_id])) {set({ error: "Этот чат нельзя экспортировать" });return;}
   set({ busy: true });
   try {
     const rows: TD[] = [];
+    let total=0;
     let cursor = 0;
     while (active()) {
       const exportId = crypto.randomUUID();
@@ -820,18 +929,24 @@ export async function exportChat(format: string) {
         });
       });
       if (!active()) return;
+      if (!exportableChat(get().chats[chat_id])) throw Error("Экспорт остановлен: настройки защиты чата изменились");
       if (!page.messages) throw Error(page.message || "Ошибка экспорта");
       const next = page.messages
         .filter((m: TD) => m.chat_id === chat_id && (!cursor || m.id < cursor))
         .sort((a: TD, b: TD) => b.id - a.id);
       if (!next.length) {
-        await transfer(format, rows.reverse());
+        await transfer(format, { chat: chat_id, rows: rows.reverse() });
         break;
       }
       cursor = next.at(-1).id;
       for (const m of next)
-        if (!m.is_content_secret && !m.self_destruct_type)
-          rows.push(transcript(m, get().users));
+        if (exportableMessage(m, get().chats[chat_id]))
+          {
+              const row=transcript(m,get().users);
+              total+=new TextEncoder().encode(row.text+row.sender+row.date+row.type).byteLength;
+              if(rows.length>=100_000 || total>64*1024*1024) throw Error("Экспорт превышает 100 000 сообщений или 64 МБ");
+              rows.push(row);
+          }
     }
   } catch (e) {
     deliver(session, () => set({ error: String(e) }));

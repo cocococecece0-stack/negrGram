@@ -1364,3 +1364,6 @@ kbd {
 .bubble:focus-within footer button {
   opacity: 1;
 }
+
+.history del { color:var(--danger,#e99a9a); background:rgba(190,70,70,.15); }
+.history ins { color:var(--accent,#79c4aa); background:rgba(55,156,109,.15); text-decoration:underline; }

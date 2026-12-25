@@ -1,0 +1,11 @@
+.auth-language {
+  margin-top: 8px;
+  gap: 10px;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.auth-language select {
+  min-width: 116px;
+  padding: 5px 8px;
+}

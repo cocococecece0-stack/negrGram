@@ -24,11 +24,12 @@ beforeEach(() => {
   });
 });
 it.each(["openMessageContent", "openStory", "closeStory", "sendChatAction"])(
-  "ghost blocks %s",
+  "local privacy leaves Telegram %s intact",
   async (type) => {
     set({ settings: { ...defaults, ghost: true } });
     await td(type);
-    expect(invoke).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledOnce();
+    vi.clearAllMocks();
     set({ settings: defaults });
     await td(type);
     expect(invoke).toHaveBeenCalledOnce();

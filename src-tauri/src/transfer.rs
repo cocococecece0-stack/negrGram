@@ -1,181 +1,258 @@
-use super::security::{atomic, Guard, R};
+use super::{
+    security::{Guard, R},
+    session::Session,
+};
+use crate::portable::wallpaper;
+pub use crate::portable::{render, settings};
 use serde_json::Value;
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
-fn wallpaper(s: &str) -> bool {
-    if s.is_empty() {
-        return true;
+pub fn epoch(app: &tauri::AppHandle, session: &Session) -> R<u64> {
+    let gate = app.state::<Guard>();
+    let g = gate.lock().unwrap();
+    g.check_session(session)?;
+    Ok(g.epoch)
+}
+fn target(base: &Path, path: &Path) -> R<PathBuf> {
+    if !path.is_absolute() {
+        return Err("Требуется полный путь".into());
     }
-    use base64::Engine;
-    let Some((kind, encoded)) = s.split_once(",") else {
-        return false;
-    };
-    if encoded.len() > 4 * 1024 * 1024 || encoded.is_empty() {
-        return false;
+    let parent = path
+        .parent()
+        .ok_or("Нет каталога")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let base = base.canonicalize().map_err(|e| e.to_string())?;
+    let dest = parent.join(path.file_name().ok_or("Нет имени файла")?);
+    if dest.starts_with(base)
+        || (dest.exists()
+            && !std::fs::symlink_metadata(&dest).is_ok_and(|m| m.file_type().is_file()))
+    {
+        return Err("Нельзя сохранять в хранилище приложения или специальный файл".into());
     }
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
-        return false;
-    };
-    match kind {
-        "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-        "data:image/jpeg;base64" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
-        "data:image/webp;base64" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+    Ok(dest)
+}
+pub fn stage(
+    app: &tauri::AppHandle,
+    session: &Session,
+    epoch: u64,
+    path: &Path,
+) -> R<(PathBuf, tempfile::NamedTempFile)> {
+    let guard = app.state::<Guard>();
+    let g = guard.lock().unwrap();
+    g.check_epoch(session, epoch)?;
+    let p = target(&g.base, path)?;
+    let f = tempfile::NamedTempFile::new_in(p.parent().ok_or("Нет каталога")?)
+        .map_err(|e| e.to_string())?;
+    Ok((p, f))
+}
+pub fn publish(
+    app: &tauri::AppHandle,
+    session: &Session,
+    epoch: u64,
+    path: &Path,
+    file: tempfile::NamedTempFile,
+) -> R<()> {
+    publish_checked(app, session, epoch, path, file, || Ok(()))
+}
+fn publish_checked(
+    app: &tauri::AppHandle,
+    session: &Session,
+    epoch: u64,
+    path: &Path,
+    file: tempfile::NamedTempFile,
+    allowed: impl FnOnce() -> R<()>,
+) -> R<()> {
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    let guard = app.state::<Guard>();
+    let g = guard.lock().unwrap();
+    g.check_epoch(session, epoch)?;
+    let p = target(&g.base, path)?;
+    allowed()?;
+    file.persist(p).map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn theme(v: &Value) -> R<Value> {
+    if v["format"] != "negrGram.theme"
+        || v["version"] != 1
+        || v.as_object().is_none_or(|o| o.len() != 3)
+    {
+        return Err("Неверный формат темы".into());
+    }
+    for (k, val) in v["appearance"]
+        .as_object()
+        .ok_or("Требуются параметры темы")?
+    {
+        if !(crate::theme_settings::valid(k, val) == Some(true)
+            || (k == "wallpaper" && val.as_str().is_some_and(wallpaper)))
+        {
+            return Err("Неверный параметр темы".into());
+        }
+    }
+    if v["appearance"].as_object().is_none_or(|a| a.is_empty()) {
+        return Err("Пустая тема".into());
+    }
+    Ok(v.clone())
+}
+fn signature(op: &str, data: &[u8]) -> bool {
+    match op {
+        "jpg" => data.starts_with(&[0xff, 0xd8, 0xff]),
+        "mp4" => data.get(4..8) == Some(b"ftyp"),
         _ => false,
     }
 }
-pub fn settings(v: &Value) -> R<Value> {
-    let mut out = serde_json::Map::new();
-    for (key, value) in v.as_object().ok_or("Ожидался JSON")? {
-        let valid = match key.as_str() {
-            "ghost" | "unread" | "typing" | "freeze" | "stories" | "silent" | "onReply"
-            | "archive" | "personal" => value.is_boolean(),
-            "accent" | "background" => value.as_str().is_some_and(|s| {
-                s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
-            }),
-            "except" => value.as_str().is_some_and(|s| s.len() <= 8192),
-            "pins" => value
-                .as_array()
-                .is_some_and(|a| a.iter().all(Value::is_i64)),
-            "performance" => matches!(value.as_str(), Some("Ультра" | "Баланс" | "Максимум FPS")),
-            "theme" => matches!(
-                value.as_str(),
-                Some("Night" | "Tinted" | "OLED" | "Classic Blue")
-            ),
-            "wallpaper" => value.as_str().is_some_and(wallpaper),
-            // v1.2 optical settings no longer apply.
-            "refraction" => continue,
-            name => {
-                let range = match name {
-                    "glass" => 40..=100,
-                    "blur" => 0..=60,
-                    "scale" => 85..=130,
-                    "font" => 12..=24,
-                    "radius" => 4..=32,
-                    "sidebarWidth" => 224..=480,
-                    _ => continue,
-                };
-                value.as_i64().is_some_and(|n| range.contains(&n))
-            }
-        };
-        if !valid {
-            return Err(format!("Некорректное поле {key}"));
-        }
-        out.insert(key.clone(), value.clone());
-    }
-    if out.is_empty() {
-        return Err("Не найдены настройки negrGram".into());
-    }
-    Ok(Value::Object(out))
-}
-pub fn render(rows: &Value, fmt: &str) -> R<Vec<u8>> {
-    let rows = rows.as_array().ok_or("Ожидался список сообщений")?;
-    if fmt == "json" {
-        return serde_json::to_vec_pretty(rows).map_err(|e| e.to_string());
-    }
-    let mut text = String::new();
-    if fmt == "html" {
-        text.push_str("<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'\"><title>negrGram</title>")
-    } else if fmt != "md" {
-        return Err("Неверный формат".into());
-    }
-    for row in rows {
-        let line = format!(
-            "{} · {}\n{}",
-            row["date"].as_str().unwrap_or(""),
-            row["sender"].as_str().unwrap_or(""),
-            row["text"].as_str().unwrap_or("")
-        );
-        if fmt == "html" {
-            text.push_str(&format!(
-                "<pre>{}</pre>\n",
-                line.replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('>', "&gt;")
-            ))
-        } else {
-            for s in line.lines() {
-                text.push_str("    ");
-                text.push_str(s);
-                text.push('\n')
-            }
-            text.push('\n')
-        }
-    }
-    Ok(text.into_bytes())
-}
 #[tauri::command]
-pub async fn transfer(app: tauri::AppHandle, op: String, data: Value) -> R<Value> {
+pub async fn transfer(
+    app: tauri::AppHandle,
+    session: Session,
+    op: String,
+    data: Value,
+) -> R<Value> {
     tauri::async_runtime::spawn_blocking(move || {
-        let check = || app.state::<Guard>().lock().unwrap().check();
-        check()?;
+        let ticket = epoch(&app, &session)?;
+        let check = || {
+            app.state::<Guard>()
+                .lock()
+                .unwrap()
+                .check_epoch(&session, ticket)
+        };
         let dialog = app.dialog().file();
         if op == "import" {
             let Some(p) = dialog.add_filter("JSON", &["json"]).blocking_pick_file() else {
                 return Ok(Value::Null);
             };
-            let path = p.into_path().map_err(|e| e.to_string())?;
-            if path.metadata().map_err(|e| e.to_string())?.len() > 5 * 1024 * 1024 {
+            check()?;
+            let p = p.into_path().map_err(|e| e.to_string())?;
+            if !p.is_file() {
+                return Err("Требуется обычный файл".into());
+            }
+            let mut bytes = Vec::new();
+            const MAX: u64 = 5 * 1024 * 1024;
+            std::fs::File::open(p)
+                .map_err(|e| e.to_string())?
+                .take(MAX + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            if bytes.len() as u64 > MAX {
                 return Err("Слишком большой файл настроек".into());
             }
-            let raw = std::fs::read(path).map_err(|e| e.to_string())?;
+            let parsed =
+                settings(&serde_json::from_slice(&bytes).map_err(|_| "Некорректный JSON")?)?;
             check()?;
-            return settings(&serde_json::from_slice(&raw).map_err(|e| e.to_string())?);
+            return Ok(parsed);
         }
-        if matches!(op.as_str(), "jpg" | "mp4") && data.is_object() {
-            let media = app
-                .state::<Guard>()
+        let name = match op.as_str() {
+            "themeExport" => "negrGram-theme.json".into(),
+            "settings" => "negrgram_settings.json".into(),
+            "jpg" | "mp4" => format!("media.{op}"),
+            "json" | "md" | "txt" | "html" => format!("chat.{op}"),
+            _ => return Err("Неверный формат".into()),
+        };
+        let Some(p) = dialog.set_file_name(name).blocking_save_file() else {
+            return Ok(Value::Null);
+        };
+        let (path, mut out) = stage(
+            &app,
+            &session,
+            ticket,
+            &p.into_path().map_err(|e| e.to_string())?,
+        )?;
+        let chat = data["chat"].as_i64().unwrap_or(0);
+        let id = data["id"].as_i64().unwrap_or(0);
+        let media = matches!(op.as_str(), "jpg" | "mp4");
+        let transcript = matches!(op.as_str(), "json" | "md" | "txt" | "html");
+        let allowed = || {
+            if !(media || transcript) {
+                return Ok(());
+            }
+            if !app
+                .state::<crate::export_source::Registry>()
                 .lock()
                 .unwrap()
-                .root
-                .join("media")
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            let source = std::path::Path::new(data["path"].as_str().ok_or("Нет файла")?)
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            if !source.starts_with(media) || !source.is_file() {
-                return Err("Файл вне каталога медиа".into());
-            }
-            if let Some(p) = dialog
-                .set_file_name(format!("media.{op}"))
-                .blocking_save_file()
+                .chat(chat)
             {
-                check()?;
-                let path = p.into_path().map_err(|e| e.to_string())?;
-                let mut out = tempfile::NamedTempFile::new_in(path.parent().ok_or("Нет каталога")?)
-                    .map_err(|e| e.to_string())?;
-                std::io::copy(
-                    &mut std::fs::File::open(source).map_err(|e| e.to_string())?,
-                    &mut out,
-                )
-                .map_err(|e| e.to_string())?;
-                out.persist(path).map_err(|e| e.to_string())?;
-                return Ok(Value::Bool(true));
+                return Err("Этот чат нельзя экспортировать".to_owned());
             }
-            return Ok(Value::Null);
-        }
-        let (name, bytes) = match op.as_str() {
-            "settings" => (
-                "negrgram_settings.json".into(),
-                serde_json::to_vec_pretty(&settings(&data)?).unwrap(),
-            ),
-            "jpg" | "mp4" => {
-                use base64::Engine;
-                (
-                    format!("media.{op}"),
-                    base64::engine::general_purpose::STANDARD
-                        .decode(data.as_str().ok_or("Нет данных")?)
-                        .map_err(|e| e.to_string())?,
-                )
-            }
-            _ => (format!("chat.{op}"), render(&data, &op)?),
+            Ok(())
         };
-        if let Some(p) = dialog.set_file_name(name).blocking_save_file() {
-            check()?;
-            atomic(&p.into_path().map_err(|e| e.to_string())?, &bytes)?;
-            return Ok(Value::Bool(true));
+        allowed()?;
+        if media {
+            if id <= 0 {
+                return Err("Нет сообщения".into());
+            }
+            let root = app.state::<Guard>().lock().unwrap().root.clone();
+            if data["archived"] == true {
+                let bytes = crate::vault::export_media(&root, &session, chat, id)?;
+                if !signature(&op, &bytes) {
+                    return Err("Формат медиа не совпадает".into());
+                }
+                out.write_all(&bytes).map_err(|e| e.to_string())?;
+            } else {
+                let media_dir = root
+                    .join("media")
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?;
+                let src = app
+                    .state::<crate::export_source::Registry>()
+                    .lock()
+                    .unwrap()
+                    .source(chat, id)
+                    .ok_or("Медиа недоступно для сохранения")?
+                    .canonicalize()
+                    .map_err(|e| e.to_string())?;
+                if !src.starts_with(&media_dir) || !src.is_file() {
+                    return Err("Файл вне каталога медиа".into());
+                }
+                let mut f = std::fs::File::open(&src).map_err(|e| e.to_string())?;
+                let mut buf = [0; 12];
+                f.read_exact(&mut buf).map_err(|e| e.to_string())?;
+                if !signature(&op, &buf) {
+                    return Err("Формат медиа не совпадает".into());
+                }
+                out.write_all(&buf).map_err(|e| e.to_string())?;
+                std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+                let again = app
+                    .state::<crate::export_source::Registry>()
+                    .lock()
+                    .unwrap()
+                    .source(chat, id)
+                    .and_then(|p| p.canonicalize().ok());
+                if again.as_ref() != Some(&src) {
+                    return Err("Медиа больше недоступно".into());
+                }
+            }
+        } else {
+            let bytes = match op.as_str() {
+                "settings" => {
+                    serde_json::to_vec_pretty(&settings(&data)?).map_err(|e| e.to_string())?
+                }
+                "themeExport" => {
+                    serde_json::to_vec_pretty(&theme(&data)?).map_err(|e| e.to_string())?
+                }
+                _ => render(&data["rows"], &op)?,
+            };
+            out.write_all(&bytes).map_err(|e| e.to_string())?;
         }
-        Ok(Value::Null)
+        publish_checked(&app, &session, ticket, &path, out, || {
+            allowed()?;
+            if media
+                && data["archived"] != true
+                && app
+                    .state::<crate::export_source::Registry>()
+                    .lock()
+                    .unwrap()
+                    .source(chat, id)
+                    .is_none()
+            {
+                return Err("Разрешение на сохранение отозвано".into());
+            }
+            Ok(())
+        })?;
+        Ok(Value::Bool(true))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -184,23 +261,16 @@ pub async fn transfer(app: tauri::AppHandle, op: String, data: Value) -> R<Value
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
     #[test]
-    fn portable_visual_settings_preserve_privacy_and_reject_remote_wallpapers() {
-        let data = json!({
-            "theme":"OLED", "glass":60, "scale":85, "font":12,
-            "sidebarWidth":320, "wallpaper":"data:image/png;base64,iVBORw0KGgo=",
-            "ghost":true, "refraction":78, "unknown":"discard"
-        });
-        let filtered = settings(&data).unwrap();
-        assert_eq!(filtered["theme"], "OLED");
-        assert_eq!(filtered["scale"], 85);
-        assert_eq!(filtered["ghost"], true);
-        assert_eq!(filtered["wallpaper"], data["wallpaper"]);
-        assert!(filtered.get("refraction").is_none());
-        assert!(settings(&json!({"wallpaper":"https://example.com/a.png"})).is_err());
-        assert!(settings(&json!({"wallpaper":"data:image/svg+xml;base64,AA=="})).is_err());
-        assert!(settings(&json!({"theme":"Unknown"})).is_err());
+    fn output_cannot_corrupt_profiles_or_use_unchecked_formats() {
+        let root = tempfile::tempdir().unwrap();
+        let outer = tempfile::tempdir().unwrap();
+        assert!(target(root.path(), &root.path().join("active")).is_err());
+        assert!(target(root.path(), Path::new("archive.sqlite")).is_err());
+        assert!(target(root.path(), &outer.path().join("chat.txt")).is_ok());
+        assert!(signature("jpg", &[0xff, 0xd8, 0xff]));
+        assert!(!signature("jpg", b"<svg/>"));
+        let bad = serde_json::json!({"format":"negrGram.theme","version":1,"appearance":{"theme":"OLED","ghost":true}});
+        assert!(theme(&bad).is_err());
     }
 }

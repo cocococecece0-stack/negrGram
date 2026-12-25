@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="body" x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#254d69"/><stop offset=".48" stop-color="#142c44"/><stop offset="1" stop-color="#0a1829"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" x2=".9" y1="0" y2="1">
+      <stop stop-color="#d1edff" stop-opacity=".76"/><stop offset=".4" stop-color="#6aabc9" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#c4d9f0" stop-opacity=".12"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" x2=".8" y1="0" y2="1">
+      <stop stop-color="#f4fbff"/><stop offset=".52" stop-color="#d7efff"/><stop offset="1" stop-color="#93cce9"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#b7e9ff"/><stop offset="1" stop-color="#4e98cf"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".27" cy=".2" r=".8">
+      <stop stop-color="#80c9e8" stop-opacity=".23"/><stop offset="1" stop-color="#80c9e8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#body)" stroke="url(#rim)" stroke-width="4"/>
+  <rect x="31" y="31" width="450" height="450" rx="103" fill="url(#glow)" stroke="#eef7ff" stroke-width="1.3" stroke-opacity=".13"/>
+  <path d="M99 270 400 125Q410 120 405 132L325 393Q321 406 312 395L243 315 360 171 200 286 112 294Q92 297 89 286Q86 277 99 270Z"
+        fill="#040d18" opacity=".35" transform="translate(0 11)"/>
+  <path d="M99 263 400 118Q410 113 405 125L325 386Q321 399 312 388L243 308 360 164 200 279 112 287Q92 290 89 279Q86 270 99 263Z"
+        fill="url(#wing)" stroke="#ecf8ff" stroke-opacity=".62" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M200 279 360 164 243 308 221 351 210 301Z" fill="url(#fold)" stroke="#b6e2fb" stroke-opacity=".55" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M221 351 243 308 266 336Z" fill="#5fa9da"/>
+</svg>

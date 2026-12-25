@@ -4,4 +4,6 @@ src-tauri/target
 src-tauri/gen
 src-tauri/tdjson.bin
 .env
+.env.*
+!.env.example
 test-output/

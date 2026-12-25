@@ -1,3 +1,4 @@
+import { useMessageText } from "../features/messages/useMessageText";
 import { useRef, useState, useEffect } from "react";
 import { Mic, Pause, Play, Send, Square, X } from "lucide-react";
 import Recorder from "opus-recorder";
@@ -16,6 +17,7 @@ export function Player({
   seconds: number;
   onPlay?: () => void;
 }) {
+  const mt = useMessageText();
   const ref = useRef<HTMLMediaElement | null>(null);
   const Media = circle ? "video" : "audio";
   const [pos, seek] = useState(0),
@@ -38,20 +40,20 @@ export function Player({
         onPause={() => play(false)}
       />
       <button
-        title={playing ? "Пауза" : "Воспроизвести"}
+        title={playing ? mt("Пауза") : mt("Воспроизвести")}
         onClick={() => {
           let a = ref.current!;
           if (playing) a.pause();
           else
             a.play().catch(() =>
-              set({ error: "Не удалось воспроизвести запись" }),
+              set({ error: mt("Не удалось воспроизвести запись") }),
             );
         }}
       >
         {playing ? <Pause /> : <Play />}
       </button>
       <input
-        aria-label="Позиция"
+        aria-label={mt("Позиция")}
         type="range"
         min={0}
         max={seconds || 1}
@@ -76,6 +78,7 @@ export function Player({
   );
 }
 export function Voice({ chat }: { chat: number }) {
+  const mt = useMessageText();
   const rec = useRef<Recorder | null>(null),
     timer = useRef(0),
     begin = useRef(0),
@@ -113,7 +116,7 @@ export function Voice({ chat }: { chat: number }) {
   }
   function fail(e: unknown) {
     reset();
-    set({ error: "Микрофон · " + String(e) });
+    set({ error: mt("Микрофон ·") + " " + String(e) });
   }
   function stop() {
     if (!rec.current) return;
@@ -175,7 +178,7 @@ export function Voice({ chat }: { chat: number }) {
   return (
     <>
       <button
-        title="Голосовое сообщение"
+        title={mt("Голосовое сообщение")}
         disabled={stage !== "idle"}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
@@ -194,7 +197,7 @@ export function Voice({ chat }: { chat: number }) {
       </button>
       {stage !== "idle" && (
         <div className="voice">
-          <button title="Отменить" onClick={reset}>
+          <button title={mt("Отменить")} onClick={reset}>
             <X />
           </button>
           {url ? (
@@ -202,19 +205,19 @@ export function Voice({ chat }: { chat: number }) {
               <Player url={url} seconds={time} />
               <button
                 className="primary"
-                title="Отправить голосовое"
+                title={mt("Отправить голосовое")}
                 onClick={send}
               >
                 <Send />
               </button>
             </>
           ) : stage === "recording" ? (
-            <button title="Остановить" onClick={stop}>
+            <button title={mt("Остановить")} onClick={stop}>
               <Square color="#ff878d" />
-              Запись · {clock(time)}
+              {mt("Запись ·")} {clock(time)}
             </button>
           ) : (
-            <span>Подготовка…</span>
+            <span>{mt("Подготовка…")}</span>
           )}
         </div>
       )}

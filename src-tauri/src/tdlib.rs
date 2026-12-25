@@ -1,4 +1,5 @@
 mod auth_flow;
+mod photo_picker;
 use super::{models::*, storage};
 use auth_flow::{AuthFlow, Step};
 use serde_json::json;
@@ -9,19 +10,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
-pub fn td_send_middleware(q: &Json, s: &Json, reply: bool) -> bool {
-    if !flag(s, "ghost") {
-        return true;
-    }
-    match kind(q) {
-        "viewMessages" => !flag(s, "unread") || (reply && flag(s, "onReply")),
-        "sendChatAction" => !flag(s, "typing"),
-        "setOption" => !(flag(s, "freeze") && q["name"] == "online" && flag(&q["value"], "value")),
-        "openStory" | "closeStory" => !flag(s, "stories"),
-        "openMessageContent" => !flag(s, "silent"),
-        _ => true,
-    }
-}
 // Both optional private-build values and saved values go through exactly the
 // same validation and coordinator as manual input. Never log the values.
 fn valid_parameters(q: &Json) -> bool {
@@ -79,6 +67,8 @@ pub fn run(
     // Native thread-local destructors can run after td_json_client_destroy.
     let lib = Box::leak(Box::new(lib));
     let (client, send, recv, destroy) = unsafe {
+        let silence = lib.get::<unsafe extern "C" fn(i32)>(b"td_set_log_verbosity_level")?;
+        silence(0);
         let create =
             lib.get::<unsafe extern "C" fn() -> *mut std::ffi::c_void>(b"td_json_client_create")?;
         (
@@ -92,11 +82,10 @@ pub fn run(
             lib.get::<unsafe extern "C" fn(*mut std::ffi::c_void)>(b"td_json_client_destroy")?,
         )
     };
-    let push = |q: Json, s: &Json, reply: bool| {
-        if td_send_middleware(&q, s, reply) {
-            let msg = CString::new(q.to_string()).unwrap();
-            unsafe { send(client, msg.as_ptr()) }
-        }
+    // Local privacy presentation never modifies Telegram read, typing or online statuses.
+    let push = |q: Json, _s: &Json, _reply: bool| {
+        let msg = CString::new(q.to_string()).unwrap();
+        unsafe { send(client, msg.as_ptr()) }
     };
     let (tx, events) = mpsc::channel();
     let handle = app.clone();
@@ -108,7 +97,8 @@ pub fn run(
             let _ = storage_session.failure(&handle, e);
         }
     });
-    let online = |s: &Json| json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":!(flag(s,"ghost")&&flag(s,"freeze"))}});
+    let mut presence = None;
+    let mut presence_poll = Instant::now();
     push(
         json!({"@type":"setLogVerbosityLevel","new_verbosity_level":0}),
         &s,
@@ -120,39 +110,72 @@ pub fn run(
     let mut credentials = None;
     let api = keyring::Entry::new("app.negrgram.desktop", "telegram-app");
     let mut closing = false;
+    let mut logout_confirmed = false;
     let mut reuse = true;
     let mut auth = AuthFlow::default();
-    let mut pending = std::collections::HashMap::new();
     let avatars = app.state::<crate::avatars::Registry>();
     let mut avatar_poll = Instant::now();
     push(json!({"@type":"getAuthorizationState"}), &s, false);
     loop {
-        for q in rx.try_iter().take(100) {
-            if kind(&q) != "close" && !session.is_current(app) {
+        for mut q in rx.try_iter().take(100) {
+            let gate = app.state::<crate::security::Guard>();
+            let mut g = gate.lock().unwrap();
+            if kind(&q) == "retireProfile" {
+                if g.logging_out && g.accepts(&session) {
+                    if ready && !closing {
+                        push(
+                            json!({"@type":"logOut","@extra":{"logoutRequest":true}}),
+                            &s,
+                            false,
+                        );
+                    } else {
+                        crate::account_slots::cancel(&g.base, session.slot)?;
+                        g.logging_out = false;
+                        tx.send(json!({"@type":"logoutRejected"}))?;
+                    }
+                }
+                continue;
+            }
+            // Every queued UI command, including an OS picker result, is
+            // tied to the lock epoch and checked under the actual send lock.
+            let ticket = q["@gateEpoch"].as_u64().unwrap_or(g.epoch);
+            if kind(&q) != "close" && g.check_epoch(&session, ticket).is_err() {
+                if g.accepts(&session) {
+                    let mut extra = q["@extra"].clone();
+                    if let Some(step) = Step::from_command(kind(&q)) {
+                        extra["authStep"] = json!(step.label());
+                    }
+                    tx.send(json!({"@type":"error","code":409,"message":"Действие отменено после блокировки","@extra":extra}))?;
+                }
                 continue;
             }
             if let Some(step) = Step::from_command(kind(&q)) {
+                q["@gateEpoch"] = json!(ticket);
                 auth.offer(step, q);
                 continue;
             }
+            if let Some(obj) = q.as_object_mut() {
+                obj.remove("@gateEpoch");
+            }
             match kind(&q) {
+                "refreshAfterLock" => {
+                    push(
+                        json!({"@type":"getAuthorizationState","@extra":{"afterUnlock":true}}),
+                        &s,
+                        false,
+                    );
+                }
                 "close" => {
                     closing = true;
                     auth.observe(None);
                     push(q, &s, false);
                 }
                 "downloadFile" if avatars.lock().unwrap().manual(&q) => {}
-                "viewMessages" if !td_send_middleware(&q, &s, false) => {
-                    pending.insert(id(&q["chat_id"]), q);
-                }
                 "settings" => {
                     s = q["value"].clone();
-                    if ready {
-                        push(online(&s), &s, false)
-                    }
                     tx.send(q)?;
                 }
-                "timeline" | "archive" | "history" | "clear" => tx.send(q)?,
+                "workspaceVault" | "timeline" | "archive" | "history" | "clear" => tx.send(q)?,
                 "voice" => {
                     use base64::{engine::general_purpose::STANDARD, Engine};
                     use std::io::Write;
@@ -163,6 +186,7 @@ pub fn run(
                         || !data.starts_with(b"OggS")
                         || !data.windows(8).take(128).any(|b| b == b"OpusHead")
                     {
+                        drop(g);
                         session.failure(app, "Некорректный формат Opus")?;
                         continue;
                     }
@@ -177,6 +201,9 @@ pub fn run(
                     );
                     voices.insert(-seq, file);
                 }
+                "attach" if flag(&q, "photo") => {
+                    photo_picker::choose(app, &session, id(&q["chat_id"]), ticket)
+                }
                 "attach" => {
                     use tauri_plugin_dialog::DialogExt;
                     let addr = app.state::<Client>().0.clone();
@@ -185,31 +212,63 @@ pub fn run(
                     app.dialog().file().pick_file(move |path| {
                         let gate = handle.state::<super::security::Guard>();
                         let g = gate.lock().unwrap();
-                        if !g.accepts(&picker_session) || g.check().is_err() { return; }
+                        if g.check_epoch(&picker_session,ticket).is_err() { return; }
                         let Some(p) = path.and_then(|p|p.into_path().ok()) else {return};
+                        let Ok(p)=crate::security::attachment(&g.base,&p) else {drop(g); let _=picker_session.failure(&handle,"Нельзя отправить файл приложения или сессии");return;};
                         let file=json!({"@type":"inputFileLocal","path":p});
                         let content=if flag(&q,"photo"){
                             json!({"@type":"inputMessagePhoto","photo":file})
                         }else{
                             json!({"@type":"inputMessageDocument","document":file})
                         };
-                        let _=addr.send(json!({"@type":"sendMessage","chat_id":q["chat_id"],"input_message_content":content}));
+                        let _=addr.send(json!({"@type":"sendMessage","@gateEpoch":ticket,"chat_id":q["chat_id"],"input_message_content":content}));
                     });
                 }
-                "sendMessage" | "editMessageText" | "getChats" | "getMe" | "loadChats"
-                | "getChatHistory" | "getMessage" | "getChat" | "searchChatMessages"
-                | "searchMessages" | "searchChats" | "createPrivateChat" | "viewMessages"
-                | "sendChatAction" | "openMessageContent" | "loadActiveStories" | "getStory"
-                | "closeStory" | "setNetworkType" | "openStory" | "downloadFile"
-                | "getChatFolder" | "getUser" => push(q, &s, false),
+                "sendMessage"
+                | "sendMessageAlbum"
+                | "editMessageText"
+                | "getChats"
+                | "getMe"
+                | "loadChats"
+                | "getChatHistory"
+                | "getMessage"
+                | "getChat"
+                | "searchChatMessages"
+                | "searchContacts"
+                | "searchPublicChat"
+                | "searchMessages"
+                | "searchChats"
+                | "createPrivateChat"
+                | "viewMessages"
+                | "sendChatAction"
+                | "openMessageContent"
+                | "loadActiveStories"
+                | "getStory"
+                | "closeStory"
+                | "setNetworkType"
+                | "openStory"
+                | "downloadFile"
+                | "forwardMessages"
+                | "getMessageAvailableReactions"
+                | "addMessageReaction"
+                | "removeMessageReaction"
+                | "setPollAnswer"
+                | "getStorageStatisticsFast"
+                | "cancelDownloadFile"
+                | "getChatFolder"
+                | "getUser" => push(q, &s, false),
                 _ => (),
             }
         }
-        if let Some((step, serial, input)) = auth.next() {
+        if let Some((step, serial, mut input)) = auth.next() {
             // Linearize the actual native send against a concurrent profile switch.
             let gate = app.state::<super::security::Guard>();
             let g = gate.lock().unwrap();
-            if !closing && g.accepts(&session) {
+            let ticket = input["@gateEpoch"].as_u64().unwrap_or(g.epoch);
+            if let Some(obj) = input.as_object_mut() {
+                obj.remove("@gateEpoch");
+            }
+            if !closing && g.check_epoch(&session, ticket).is_ok() {
                 match auth_request(step, serial, input, &root) {
                     Ok(q) => {
                         if step == Step::Parameters {
@@ -222,6 +281,29 @@ pub fn run(
                         tx.send(error)?;
                     }
                 }
+            } else if auth.finish(serial, true) && g.accepts(&session) {
+                tx.send(json!({"@type":"updateAuthorizationState","authorization_state":{"@type":format!("authorizationState{}",step.label())}}))?;
+                tx.send(json!({"@type":"error","code":409,"message":"Вход приостановлен после блокировки","@extra":{"authStep":step.label(),"auth":input["@extra"]["auth"]}}))?;
+            }
+        }
+        if ready
+            && !closing
+            && (presence.is_none() || presence_poll.elapsed() >= Duration::from_secs(2))
+        {
+            presence_poll = Instant::now();
+            let foreground = app.get_webview_window("main").is_some_and(|w| {
+                w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false)
+            });
+            let guard = app.state::<super::security::Guard>();
+            let g = guard.lock().unwrap();
+            let online = foreground && g.check().is_ok();
+            if g.accepts(&session) && presence != Some(online) {
+                push(
+                    json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":online}}),
+                    &s,
+                    false,
+                );
+                presence = Some(online);
             }
         }
         if ready && !closing && avatar_poll.elapsed() >= Duration::from_millis(250) {
@@ -239,6 +321,9 @@ pub fn run(
             continue;
         }
         let mut v: Json = serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes())?;
+        if v["@extra"]["afterUnlock"] == true && kind(&v).starts_with("authorizationState") {
+            v = json!({"@type":"updateAuthorizationState","authorization_state":v});
+        }
         if !session.is_current(app) {
             // Keep polling only for the native close acknowledgement. No
             // callbacks, credential writes or notifications for a retired slot.
@@ -248,6 +333,27 @@ pub fn run(
                 break;
             }
             continue;
+        }
+        {
+            let guard = app.state::<crate::security::Guard>();
+            let g = guard.lock().unwrap();
+            if !g.accepts(&session) {
+                continue;
+            }
+            let sources = app.state::<crate::export_source::Registry>();
+            let mut src = sources.lock().unwrap();
+            src.observe(&v);
+            // A transcript page retains the cursor even if all of its
+            // contents are protected. Never hand those contents to exporters.
+            if v["@extra"]["exportId"].is_string() {
+                if let Some(ms) = v["messages"].as_array_mut() {
+                    for m in ms {
+                        if !src.chat(id(&m["chat_id"])) || !crate::storage::ordinary(m) {
+                            *m = json!({"@type":"message","id":m["id"],"chat_id":m["chat_id"],"can_be_saved":false});
+                        }
+                    }
+                }
+            }
         }
         {
             let mut files = avatars.lock().unwrap();
@@ -274,6 +380,20 @@ pub fn run(
         ) {
             voices.remove(&id(&v["old_message_id"]));
         }
+        if v["@extra"]["logoutRequest"] == true {
+            let gate = app.state::<crate::security::Guard>();
+            let mut g = gate.lock().unwrap();
+            if g.logging_out {
+                if kind(&v) == "ok" {
+                    logout_confirmed = true;
+                } else if kind(&v) == "error" {
+                    crate::account_slots::cancel(&g.base, session.slot)?;
+                    g.logging_out = false;
+                    tx.send(json!({"@type":"logoutRejected"}))?;
+                }
+            }
+            continue;
+        }
         match kind(&v) {
             "ok" | "error" if v["@extra"]["authRequest"].as_u64().is_some() => {
                 let failed = kind(&v) == "error";
@@ -289,23 +409,71 @@ pub fn run(
                 }
             }
             "updateNotificationGroup" => {
-                if notify(&v)
+                let gate = app.state::<crate::security::Guard>();
+                let g = gate.lock().unwrap();
+                if g.check_session(&session).is_ok()
+                    && notify(&v)
+                    && crate::workspace_settings::allow_notification(&s, id(&v["chat_id"]))
+                    && !crate::privacy_settings::quiet(&s, id(&v["chat_id"]))
                     && app
                         .get_webview_window("main")
                         .is_some_and(|w| !w.is_focused().unwrap_or(false))
                 {
                     use tauri_plugin_notification::NotificationExt;
-                    let _ = app
+                    let notification = app
                         .notification()
                         .builder()
                         .title("negrGram")
-                        .body("Новое сообщение")
-                        .show();
+                        .body(crate::privacy_settings::notification_body(&s));
+                    let notification = if let Some(name) =
+                        crate::privacy_settings::sound(&s, std::env::consts::OS)
+                    {
+                        notification.sound(name)
+                    } else {
+                        notification
+                    };
+                    let _ = notification.show();
                 }
                 continue;
             }
             "updateAuthorizationState" => {
                 let state = kind(&v["authorization_state"]);
+                if state == "authorizationStateLoggingOut" {
+                    logout_confirmed = true;
+                }
+                {
+                    let gate = app.state::<crate::security::Guard>();
+                    let mut g = gate.lock().unwrap();
+                    if state == "authorizationStateReady" && !g.logging_out && g.accepts(&session) {
+                        crate::account_slots::bind(&root)?;
+                        g.was_bound = true;
+                    } else if g.was_bound
+                        && !closing
+                        && !g.logging_out
+                        && g.accepts(&session)
+                        && matches!(
+                            state,
+                            "authorizationStateLoggingOut"
+                                | "authorizationStateWaitPhoneNumber"
+                                | "authorizationStateWaitRegistration"
+                                | "authorizationStateWaitOtherDeviceConfirmation"
+                                | "authorizationStateWaitCode"
+                                | "authorizationStateWaitPassword"
+                        )
+                    {
+                        let _ = tauri::Emitter::emit(app, "locked", ());
+                        // Telegram revoked a restored login. Preserve the archive, but
+                        // never let fresh login credentials claim the old identity.
+                        crate::account_slots::prepare(&g.base, session.slot)?;
+                        g.logging_out = true;
+                        logout_confirmed = true;
+                        if state != "authorizationStateLoggingOut" {
+                            closing = true;
+                            push(json!({"@type":"close"}), &s, false);
+                        }
+                        continue;
+                    }
+                }
                 let step = Step::from_state(state);
                 auth.observe(step);
                 if step == Some(Step::Parameters) {
@@ -343,19 +511,14 @@ pub fn run(
                         &s,
                         false,
                     );
-                    push(online(&s), &s, false)
-                }
-            }
-            "updateMessageSendSucceeded" if flag(&s, "ghost") && flag(&s, "onReply") => {
-                if let Some(q) = pending.remove(&id(&v["message"]["chat_id"])) {
-                    push(q, &s, true);
+                    presence = None;
                 }
             }
             "updateNewChat" => {
                 let c = &mut v["chat"];
                 c["positions"] = json!([]);
             }
-            "updateChatPosition" | "updateOption" => continue,
+            "updateOption" => continue,
             _ => (),
         }
         if kind(&v).starts_with("update")
@@ -366,16 +529,22 @@ pub fn run(
                     | "updateChatActiveStories"
                     | "updateStoryDeleted"
                     | "updateNewChat"
+                    | "updateChatDraftMessage"
+                    | "updateChatPosition"
                     | "updateChatLastMessage"
                     | "updateChatReadInbox"
                     | "updateChatReadOutbox"
                     | "updateChatFolders"
                     | "updateChatTitle"
+                    | "updateChatHasProtectedContent"
+                    | "updateChatMessageAutoDeleteTime"
                     | "updateChatPhoto"
                     | "updateNewMessage"
                     | "updateMessageSendSucceeded"
                     | "updateMessageSendFailed"
                     | "updateDeleteMessages"
+                    | "updateMessageEphemeralContent"
+                    | "updateMessageInteractionInfo"
                     | "updateMessageContent"
                     | "updateMessageEdited"
                     | "updateFile"
@@ -399,11 +568,15 @@ pub fn run(
     unsafe { destroy(client) };
     drop(tx);
     let _ = worker.join();
-    let switching = app
-        .state::<super::security::Guard>()
-        .lock()
-        .unwrap()
-        .switching;
+    let switching = {
+        let guard = app.state::<super::security::Guard>();
+        let mut g = guard.lock().unwrap();
+        if g.logging_out {
+            crate::account_slots::finish(&g.base, session.slot, logout_confirmed)?;
+            g.switching = true;
+        }
+        g.switching
+    };
     if switching {
         app.restart()
     }
@@ -434,23 +607,6 @@ fn auth_request_tags_validation_and_never_echoes_credentials_in_errors() {
         json!({"authRequest":11,"authStep":"WaitPhoneNumber","auth":"another"})
     );
     assert_eq!(query["phone_number"], "test");
-}
-
-#[test]
-fn privacy() {
-    let s = json!({"ghost":true,"unread":true,"onReply":true,"silent":true,"stories":true,"typing":true,"freeze":true});
-    for name in [
-        "viewMessages",
-        "openMessageContent",
-        "openStory",
-        "closeStory",
-        "sendChatAction",
-        "setOption",
-    ] {
-        let q = json!({"@type":name,"name":"online","value":{"value":true}});
-        assert!(!td_send_middleware(&q, &s, false));
-        assert_eq!(td_send_middleware(&q, &s, true), name == "viewMessages");
-    }
 }
 
 #[test]

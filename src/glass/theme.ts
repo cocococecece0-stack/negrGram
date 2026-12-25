@@ -1,34 +1,6 @@
-export const themes = {
-  Night: {
-    accent: "#40a7e3",
-    background: "#101b26",
-    panel: "#172433",
-    incoming: "#203142",
-    outgoing: "#275371",
-  },
-  Tinted: {
-    accent: "#91a9e8",
-    background: "#181b2a",
-    panel: "#24283a",
-    incoming: "#30354b",
-    outgoing: "#414f79",
-  },
-  OLED: {
-    accent: "#52b4ef",
-    background: "#080808",
-    panel: "#141414",
-    incoming: "#222222",
-    outgoing: "#173c53",
-  },
-  "Classic Blue": {
-    accent: "#58b4ed",
-    background: "#0e2237",
-    panel: "#18324a",
-    incoming: "#24435c",
-    outgoing: "#245e80",
-  },
-} as const;
-export type ThemeName = keyof typeof themes;
+import { boundedRaster } from "./raster";
+import { fonts, qualityOf, themes, type ThemeName } from "./palette";
+export { themes, type ThemeName } from "./palette";
 const bounded = (value: unknown, fallback: number, min: number, max: number) =>
   typeof value === "number" && Number.isFinite(value)
     ? Math.max(min, Math.min(max, value))
@@ -39,9 +11,23 @@ const color = (value: unknown, fallback: string) =>
 // Custom wallpapers are restricted to local raster data, not remote URLs or SVG.
 export const MAX_WALLPAPER_BYTES = 3 * 1024 * 1024;
 export function wallpaperUrl(value: unknown) {
-  return typeof value === "string" &&
-    value.length <= Math.ceil((MAX_WALLPAPER_BYTES * 4) / 3) + 100 &&
-    /^data:image\/(?:jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value)
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > Math.ceil((MAX_WALLPAPER_BYTES * 4) / 3) + 40
+  )
+    return "";
+  const split = value.indexOf(",");
+  const header = value.slice(0, split),
+    encoded = value.slice(split + 1);
+  const mime = {
+    "data:image/jpeg;base64": "image/jpeg",
+    "data:image/png;base64": "image/png",
+    "data:image/webp;base64": "image/webp",
+  }[header];
+  return mime &&
+    encoded.length <= 4 * 1024 * 1024 &&
+    boundedRaster(mime, encoded)
     ? value
     : "";
 }
@@ -49,21 +35,41 @@ export function themeVariables(settings: Record<string, unknown>) {
   const preset = Object.hasOwn(themes, String(settings.theme))
     ? themes[settings.theme as ThemeName]
     : themes.Night;
-  const fast = settings.performance === "Максимум FPS";
+  const quality = qualityOf(settings.performance);
+  const fast = quality === "potato" || quality === "performance";
   const background = color(settings.background, preset.background);
   const alpha = fast ? 1 : bounded(settings.glass, 84, 40, 100) / 100;
   return {
     accent: color(settings.accent, preset.accent),
     bg: background,
     "chat-bg": background,
-    panel: preset.panel,
-    incoming: preset.incoming,
-    outgoing: preset.outgoing,
-    text: "#f2f5fa",
-    muted: "#a6b5c5",
+    panel: color(settings.panelTint, preset.panel),
+    incoming: color(settings.incomingColor, preset.incoming),
+    outgoing: color(settings.outgoingColor, preset.outgoing),
+    text: preset.text,
+    muted: preset.muted,
+    "icon-weight":
+      settings.iconStyle === "fine"
+        ? 1.45
+        : settings.iconStyle === "bold"
+          ? 2.5
+          : 2,
+    "font-family":
+      fonts[
+        Object.hasOwn(fonts, String(settings.typeface))
+          ? (settings.typeface as keyof typeof fonts)
+          : "system"
+      ],
+    "bubble-space": bounded(settings.messageGap, 8, 4, 16) + "px",
+    "row-height": bounded(settings.rowHeight, 64, 54, 76) + "px",
+    "avatar-size": bounded(settings.avatarSize, 44, 32, 48) + "px",
+    "wall-soften": bounded(settings.wallBlur, 0, 0, 18) + "px",
+    "motion-time":
+      (quality === "potato" ? 0 : bounded(settings.motion, 100, 0, 130) * 1.6) +
+      "ms",
     alpha,
     blur: (fast ? 0 : bounded(settings.blur, 22, 0, 48)) + "px",
-    radius: bounded(settings.radius, 15, 10, 20) + "px",
+    radius: bounded(settings.radius, 15, 8, 24) + "px",
     font: bounded(settings.font, 15, 12, 24) + "px",
     scale: bounded(settings.scale, 100, 85, 130) / 100,
   };
@@ -71,6 +77,15 @@ export function themeVariables(settings: Record<string, unknown>) {
 export function applyTheme(settings: Record<string, unknown>) {
   const root = document.documentElement;
   root.dataset.mode = String(settings.performance || "Баланс");
+  root.dataset.quality = qualityOf(settings.performance);
+  root.dataset.motion = settings.motion === 0 ? "off" : "on";
+  root.style.colorScheme = themes[
+    Object.hasOwn(themes, String(settings.theme))
+      ? (settings.theme as ThemeName)
+      : "Night"
+  ].light
+    ? "light"
+    : "dark";
   root.dataset.theme = Object.hasOwn(themes, String(settings.theme))
     ? String(settings.theme)
     : "Night";

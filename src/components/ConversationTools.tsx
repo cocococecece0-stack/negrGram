@@ -1,3 +1,13 @@
+import { useText } from "../workspace/useText";
+import {
+  Command,
+  Ellipsis,
+  FolderOpen,
+  ScanEye,
+  Image,
+  CircleCheck,
+} from "lucide-react";
+import { protect, markCurrentRead } from "../store/useAppStore";
 import { useEffect, useRef, useState } from "react";
 import {
   Download,
@@ -20,11 +30,29 @@ import {
 } from "../store/useAppStore";
 
 export function HeaderTools() {
+  const t = useText();
+  const [menu, open] = useState(false);
+  const tools = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => {
+      if (!tools.current?.contains(e.target as Node)) open(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") open(false);
+    };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", esc);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", esc);
+    };
+  }, [menu]);
   const current = useApp((s) => s.current),
     pins: number[] = useApp((s) => s.settings.pins);
   const pinned = pins.includes(current);
   return (
-    <div className="tools">
+    <div className="tools" ref={tools}>
       {current !== 0 && (
         <>
           <button
@@ -55,9 +83,55 @@ export function HeaderTools() {
           </button>
         </>
       )}
-      <button title="Быстрые клавиши" onClick={() => set({ modal: "keys" })}>
-        <Keyboard />
+      <button
+        title={t("commands") + " (Ctrl/⌘ K)"}
+        onClick={() => set({ modal: "commands" })}
+      >
+        <Command />
       </button>
+      <button
+        title={t("section")}
+        aria-expanded={menu}
+        onClick={() => open(!menu)}
+      >
+        <Ellipsis />
+      </button>
+      {menu && (
+        <div className="ws-menu">
+          {[
+            ["workspace", t("workspace"), FolderOpen],
+            ["splitPicker", t("split"), FolderOpen],
+            ["chatMedia", t("media"), Image],
+            ["settings", t("settings"), ScanEye],
+            ["keys", t("shortcuts"), Keyboard],
+          ].map(([name, label, Icon]) => {
+            const I = Icon as typeof FolderOpen;
+            return (
+              <button
+                key={String(name)}
+                onClick={() => {
+                  open(false);
+                  set({ modal: String(name) });
+                }}
+              >
+                <I size={15} />
+                {String(label)}
+              </button>
+            );
+          })}
+          {!!current && (
+            <button
+              onClick={() => {
+                open(false);
+                markCurrentRead();
+              }}
+            >
+              <CircleCheck size={16} />
+              {t("read")}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -141,7 +215,8 @@ export function GoDown({ go }: { go: () => void }) {
   );
 }
 const keys = [
-  ["Ctrl / ⌘ K", "Поиск по всем чатам"],
+  ["Ctrl / ⌘ K", "Центр команд"],
+  ["Ctrl / ⌘ ⇧ G", "Локальный профиль приватности"],
   ["Ctrl / ⌘ F", "Поиск в открытом чате"],
   ["Ctrl / ⌘ ,", "Настройки"],
   ["Ctrl / ⌘ /", "Быстрые клавиши"],
@@ -166,6 +241,17 @@ export function useKeys() {
     function key(e: KeyboardEvent) {
       if (e.isComposing) return;
       const s = get();
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        !e.altKey &&
+        e.code === (s.settings.panicKey === "KeyP" ? "KeyP" : "KeyL")
+      ) {
+        e.preventDefault();
+        set({ modal: "", viewer: 0, mediaId: 0 });
+        void protect("panic");
+        return;
+      }
       if (s.mediaId) return;
       if (e.key === "Escape") {
         if (s.viewer) set({ viewer: 0, story: undefined });
@@ -179,10 +265,11 @@ export function useKeys() {
       if (s.viewer || (!e.ctrlKey && !e.metaKey)) return;
       switch (e.code) {
         case "KeyK":
-          set({ modal: "", find: false });
-          document
-            .querySelector<HTMLInputElement>("aside .search input")
-            ?.select();
+          set({ modal: s.modal === "commands" ? "" : "commands", find: false });
+          break;
+        case "KeyG":
+          if (!e.shiftKey) return;
+          update("ghost", !s.settings.ghost);
           break;
         case "KeyF":
           if (!s.current) return;

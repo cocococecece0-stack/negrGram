@@ -1,7 +1,7 @@
 name: Desktop CI
 on:
   push:
-    branches: [main]
+    branches: [main, ultimate-development]
     tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
@@ -33,9 +33,20 @@ jobs:
           version=json.load(open("package.json"))["version"]
           assert json.load(open("src-tauri/tauri.conf.json"))["version"]==version
           assert tomllib.load(open("src-tauri/Cargo.toml","rb"))["package"]["version"]==version
+          assert json.load(open("package-lock.json"))["version"] == version
+          if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main":
+              event=json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+              subject=event.get("head_commit",{}).get("message","").splitlines()
+              if subject and subject[0].startswith("Release negrGram v"):
+                  assert subject[0] == "Release negrGram v" + version, "Release commit version mismatch"
+          if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/ultimate-development":
+              subject=json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("head_commit",{}).get("message","").splitlines()
+              if subject and subject[0].startswith("Preview negrGram v"):
+                  assert subject[0] == "Preview negrGram v" + version, "Preview commit version mismatch"
           if os.environ["GITHUB_REF_TYPE"]=="tag":
-              assert os.environ["GITHUB_REF_NAME"]=="v"+version
+              assert os.environ["GITHUB_REF_NAME"] in ("v"+version, "v"+version+"-preview.1")
           PY
+      - run: python3 tests/tdjson-offline.py
       - run: npm test
       - run: npm run build
       - run: bash tests/ui.sh
@@ -54,7 +65,7 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            bundles: appimage
+            bundles: appimage,deb,rpm
           - os: windows-latest
             bundles: nsis,msi
           - os: macos-15-intel
@@ -73,6 +84,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -81,11 +95,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          save-if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))) }}
+          save-if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 libdbus-1-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 libdbus-1-dev rpm dpkg-dev xvfb xauth dbus x11-utils imagemagick tesseract-ocr
       - run: npm ci
       - run: npm run build
       - if: github.event_name != 'pull_request'
@@ -93,9 +107,21 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - if: github.event_name == 'pull_request'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+      - run: python scripts/dependency-notices.py
+      - name: Native login screen on fresh Linux profile
+        if: runner.os == 'Linux' && github.event_name != 'pull_request'
+        run: bash tests/native-login.sh
+      - uses: actions/upload-artifact@v6
+        if: always() && runner.os == 'Linux' && github.event_name != 'pull_request'
+        with:
+          name: native-linux-login
+          path: test-output/native-login/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Validate release configuration
         if: >-
-          startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))
+          startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
         shell: bash
         env:
           NEGRGRAM_TDLIB_API_ID: ${{ secrets.NEGRGRAM_TDLIB_API_ID }}
@@ -106,8 +132,8 @@ jobs:
       - name: Prepare verified Apple Silicon TDLib on Intel
         if: matrix.target && github.event_name != 'pull_request'
         env:
-          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
-          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
+          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
+          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
@@ -125,8 +151,8 @@ jobs:
           npm run tauri build -- --target aarch64-apple-darwin --bundles app
       - if: github.event_name != 'pull_request' && !matrix.target
         env:
-          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
-          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
+          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
+          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
         run: npm run tauri build -- --bundles "${{ matrix.bundles }}"
       - name: Package and verify macOS disk image
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
@@ -161,6 +187,8 @@ jobs:
           retention-days: 14
           path: |
             src-tauri/target/release/bundle/appimage/negrGram_*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/nsis/negrGram_*-setup.exe
             src-tauri/target/release/bundle/msi/negrGram_*.msi
             src-tauri/target/release/bundle/dmg/negrGram_*.dmg
@@ -169,7 +197,7 @@ jobs:
     permissions:
       contents: write
     if: >-
-      startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v1.3.0'))
+      startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
     needs: [desktop, ui]
     runs-on: ubuntu-latest
     steps:
@@ -188,14 +216,19 @@ jobs:
           done
           cd release
           test "$(find . -name '*.dmg' | wc -l)" -eq 2
-          for ext in AppImage msi exe; do
+          for ext in AppImage deb rpm msi exe; do
             test "$(find . -name "*.$ext" | wc -l)" -eq 1
           done
           sha256sum ./* > SHA256SUMS
           sha256sum -c SHA256SUMS
           version=$(node -p "require('../package.json').version")
           tag="v$version"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+          if [[ "$GITHUB_REF_NAME" == ultimate-development ]]; then
+            tag="$tag-preview.1"
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "negrGram Ultimate Preview $version" --notes-file ../RELEASE.md --repo "$GITHUB_REPOSITORY" ./*
+          elif [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == "$tag-preview.1" ]]; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --prerelease --title "negrGram Ultimate Preview $version" --notes-file ../RELEASE.md --repo "$GITHUB_REPOSITORY" ./*
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
             gh release create "$tag" --verify-tag --title "negrGram $tag" --notes-file ../RELEASE.md --repo "$GITHUB_REPOSITORY" ./*
           else
             gh release create "$tag" --target "$GITHUB_SHA" --title "negrGram $tag" --notes-file ../RELEASE.md --repo "$GITHUB_REPOSITORY" ./*

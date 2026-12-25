@@ -1,9 +1,17 @@
+#[path = "../src/account_slots.rs"]
+mod account_slots;
+#[path = "../src/privacy_settings.rs"]
+mod privacy_settings;
 #[path = "../src/security.rs"]
 mod security;
 #[path = "../src/session.rs"]
 mod session;
-#[path = "../src/transfer.rs"]
+#[path = "../src/theme_settings.rs"]
+mod theme_settings;
+#[path = "../src/portable.rs"]
 mod transfer;
+#[path = "../src/workspace_settings.rs"]
+mod workspace_settings;
 use serde_json::json;
 #[test]
 fn isolated_sessions_and_databases() {
@@ -55,4 +63,51 @@ fn transcript_formats() {
     assert!(text("md").contains("    <script> & Тест"));
     assert!(text("html").contains("&lt;script&gt; &amp; Тест"));
     assert!(transfer::render(&rows, "exe").is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_xdg_roundtrip() {
+    // Exercise the same XDG backend as the plugin without writing any real
+    // login preferences or attempting to start a graphical login session.
+    use std::{env, path::PathBuf, process::Command};
+    const CHILD: &str = "NEGRGRAM_XDG_TEST_HOME";
+    if let Some(dir) = env::var_os(CHILD) {
+        let home = PathBuf::from(dir);
+        assert_eq!(home, PathBuf::from(env::var_os("HOME").unwrap()));
+        assert!(
+            home.starts_with(env::temp_dir()) && home.join(".isolated-negrgram-test").is_file()
+        );
+        let binary = env::current_exe().unwrap();
+        let manager = auto_launch::AutoLaunch::new(
+            "negrGram-test",
+            binary.to_str().unwrap(),
+            auto_launch::LinuxLaunchMode::XdgAutostart,
+            &[] as &[&str],
+        );
+        assert!(!manager.is_enabled().unwrap());
+        manager.enable().unwrap();
+        assert!(manager.is_enabled().unwrap());
+        let entry = home.join(".config/autostart/negrGram-test.desktop");
+        let record = std::fs::read_to_string(&entry).unwrap();
+        assert!(record.contains("Exec=") && record.contains(binary.to_str().unwrap()));
+        manager.disable().unwrap();
+        assert!(!manager.is_enabled().unwrap());
+        assert!(!entry.exists());
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join(".isolated-negrgram-test"), b"test").unwrap();
+    let result = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "startup_xdg_roundtrip"])
+        .env(CHILD, home.path())
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
 }

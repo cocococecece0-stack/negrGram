@@ -93,3 +93,32 @@ it("rolls back a rejected switch and replays only the active account's events", 
   push("failure", { ...one, generation: "prior-1-boot" }, "stale error");
   expect(store.get().error).toBe("cannot select slot");
 });
+
+it("secondary history cannot enter another slot, stale generation, current-chat timeline or a locked pane", async () => {
+  const store = await import("../src/store/useAppStore");
+  const { initialSplit } = await import("../src/workspace/splitModel");
+  await store.boot();
+  store.set({ current: 8, split: initialSplit(12, "secondary") });
+  const message = {
+    id: 19,
+    chat_id: 12,
+    content: { "@type": "messageText", text: { text: "secondary only" } },
+  };
+  const payload = {
+    "@type": "messages",
+    "@extra": { chat_id: 12, action: "split", actionToken: "secondary" },
+    messages: [message],
+  };
+  push("td", { ...one, slot: 2 }, payload);
+  push("td", { ...one, generation: "old" }, payload);
+  expect(store.get().split?.rows).toEqual([]);
+  expect(store.get().messages).toEqual([]);
+  push("td", one, payload);
+  expect(store.get().split?.rows[0]?.id).toBe(19);
+  expect(store.get().messages).toEqual([]);
+  store.set({ security: { ...store.get().security, locked: true } });
+  expect(store.get().split).toBeNull();
+  push("td", one, payload);
+  expect(store.get().split).toBeNull();
+  expect(store.get().messages).toEqual([]);
+});

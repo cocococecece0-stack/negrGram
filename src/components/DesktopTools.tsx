@@ -1,3 +1,7 @@
+import { StartupSetting } from "../security/StartupSetting";
+import { useText } from "../workspace/useText";
+import { invoke } from "@tauri-apps/api/core";
+import { sessionOf, sameSession } from "../store/session";
 import { useEffect, useState } from "react";
 import {
   Archive,
@@ -12,6 +16,7 @@ import {
   body,
   protect,
   switchAccount,
+  logoutProfile,
   td,
   select,
   set,
@@ -38,6 +43,7 @@ export function Accounts() {
   );
 }
 export function Locked() {
+  const labels = useText();
   const ready = useApp((s) => s.security.enabled);
   return (
     <main className="center">
@@ -45,13 +51,19 @@ export function Locked() {
         className="panel auth"
         onSubmit={(e) => {
           e.preventDefault();
-          const pin = e.currentTarget.pin.value;
+          const pin = String(new FormData(e.currentTarget).get("pin") || "");
           e.currentTarget.reset();
           protect("unlock", pin);
         }}
       >
         <LockKeyhole className="logo" size={48} />
         <h1>negrGram</h1>
+        {ready === false && (
+          <>
+            <p>{labels("shieldOnly")}</p>
+            <button className="primary">{labels("resumeApp")}</button>
+          </>
+        )}
         {ready && (
           <>
             <p>Введите локальный PIN</p>
@@ -72,6 +84,7 @@ export function Locked() {
   );
 }
 export function SecuritySettings() {
+  const labels = useText();
   const s = useApp((x) => x.security);
   const settings = useApp((x) => x.settings);
   return (
@@ -127,6 +140,12 @@ export function SecuritySettings() {
         {s.enabled && <p>Для отключения оставьте новый PIN пустым.</p>}
         <button className="primary">Сохранить PIN</button>
       </form>
+      <StartupSetting />
+      <h2>{labels("sessionTitle")}</h2>
+      <button type="button" onClick={logoutProfile}>
+        {labels("signOut")} · {s.slot}
+      </button>
+      <p>{labels("signOutHint")}</p>
       <h2>Настройки профиля</h2>
       <div className="flex gap-2">
         <button onClick={() => transfer("settings", settings)}>
@@ -148,7 +167,7 @@ export function Export() {
         шифрования.
       </p>
       <div className="flex gap-2 mt-4">
-        {["json", "md", "html"].map((fmt) => (
+        {["json", "txt", "md", "html"].map((fmt) => (
           <button
             className="primary"
             key={fmt}
@@ -172,9 +191,12 @@ export function ArchiveButton() {
   );
 }
 export function Timeline() {
+  const localize = useText(),
+    language = useApp((s) => s.settings.language) || "ru";
   const chats = useApp((s) => s.chats),
     vault = useApp((s) => s.vault),
     rows = useApp((s) => s.timeline);
+  const [exporting, setExporting] = useState(false);
   const [query, search] = useState(""),
     [chat, filter] = useState(""),
     [event, type] = useState(""),
@@ -191,17 +213,15 @@ export function Timeline() {
   }, [query, chat, event, offset]);
   return (
     <>
-      <h2>Архив удалённых и правок</h2>
+      <h2>{localize("aTimeline")}</h2>
       <p className="flex items-center gap-2">
         <ShieldCheck size={16} />
-        {vault
-          ? "AES-256-GCM · локально на устройстве"
-          : "Хранилище недоступно"}
+        {vault ? localize("aEncryptedLocal") : localize("aUnavailable")}
       </p>
       <div className="filters">
         <input
           autoFocus
-          placeholder="Поиск в архиве"
+          placeholder={localize("aSearch")}
           value={query}
           onChange={(e) => {
             search(e.target.value);
@@ -209,14 +229,14 @@ export function Timeline() {
           }}
         />
         <select
-          aria-label="Чат"
+          aria-label={localize("aChat")}
           value={chat}
           onChange={(e) => {
             filter(e.target.value);
             page(0);
           }}
         >
-          <option value="">Все чаты</option>
+          <option value="">{localize("aAllChats")}</option>
           {Object.values(chats).map((c) => (
             <option key={c.id} value={c.id}>
               {c.title || c.id}
@@ -224,25 +244,61 @@ export function Timeline() {
           ))}
         </select>
         <select
-          aria-label="Событие"
+          aria-label={localize("aEvent")}
           value={event}
           onChange={(e) => {
             type(e.target.value);
             page(0);
           }}
         >
-          <option value="">Все события</option>
-          <option value="deleted">Удалено</option>
-          <option value="edited">Изменено</option>
+          <option value="">{localize("aAllEvents")}</option>
+          <option value="deleted">{localize("aDelLabel")}</option>
+          <option value="edited">{localize("aEditLabel")}</option>
         </select>
       </div>
+      <details>
+        <summary>{localize("aExport")}</summary>
+        <p>{localize("aExportHint")}</p>
+        <div className="flex gap-2">
+          {["json", "html", "txt"].map((format) => (
+            <button
+              key={format}
+              disabled={!vault || exporting}
+              onClick={async () => {
+                const session = sessionOf(useApp.getState().security);
+                if (!session) return;
+                const active = () =>
+                  sameSession(session, sessionOf(useApp.getState().security)) &&
+                  !useApp.getState().security.locked &&
+                  useApp.getState().switching === null;
+                setExporting(true);
+                try {
+                  const count = await invoke<number | null>("export_archive", {
+                    session,
+                    format,
+                    filter: { chat_id: Number(chat), event, query },
+                  });
+                  if (count !== null && active())
+                    set({ error: localize("aExportSuccess") + count });
+                } catch (e) {
+                  if (active()) set({ error: String(e) });
+                } finally {
+                  setExporting(false);
+                }
+              }}
+            >
+              {format.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </details>
       <div className="archive-list">
-        {!rows.length && <p>Нет записей</p>}
+        {!rows.length && <p>{localize("aEmpty")}</p>}
         {rows.slice(0, 50).map((m, i) => (
           <button
             className="record"
             key={i}
-            title="Перейти в чат"
+            title={localize("aGo")}
             onClick={() => {
               set({ modal: "" });
               if (!chats[m.chat_id]) td("getChat", { chat_id: m.chat_id });
@@ -257,8 +313,10 @@ export function Timeline() {
             <div>
               <b>{chats[m.chat_id]?.title || m.chat_id}</b>
               <small>
-                {m.event === "deleted" ? "Удалено" : "До правки"} ·{" "}
-                {new Date(m.at * 1000).toLocaleString("ru")}
+                {m.event === "deleted"
+                  ? localize("aDelLabel")
+                  : localize("aPreEdit")}{" "}
+                · {new Date(m.at * 1000).toLocaleString(language)}
               </small>
               <div>{body(m.content)}</div>
             </div>
@@ -271,21 +329,19 @@ export function Timeline() {
           className="danger"
           disabled={!vault}
           onClick={() => {
-            if (
-              confirm(
-                "Безвозвратно очистить локальные сообщения, медиа и правки этого аккаунта?",
-              )
-            ) {
+            if (confirm(localize("aPurgeConfirm"))) {
               td("clear");
               page(0);
             }
           }}
         >
-          Очистить архив
+          {localize("aPurge")}
         </button>
-        {offset > 0 && <button onClick={() => page(offset - 50)}>Назад</button>}
+        {offset > 0 && (
+          <button onClick={() => page(offset - 50)}>{localize("aBack")}</button>
+        )}
         {rows.length > 50 && (
-          <button onClick={() => page(offset + 50)}>Далее</button>
+          <button onClick={() => page(offset + 50)}>{localize("aNext")}</button>
         )}
       </div>
     </>

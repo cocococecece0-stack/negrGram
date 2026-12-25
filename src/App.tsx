@@ -1,14 +1,8 @@
+import { HistoryDiff } from "./components/HistoryDiff";
 import { LiquidGlassPanel, Wallpaper } from "./glass/LiquidGlassPanel";
-import {
-  Accounts,
-  Locked,
-  Export,
-  Timeline,
-  ArchiveButton,
-} from "./components/DesktopTools";
+import { Locked, Export, Timeline } from "./components/DesktopTools";
 import { Gallery } from "./components/MessageList";
-import { LockKeyhole, BadgeCheck, BellOff } from "lucide-react";
-import { protect } from "./store/useAppStore";
+import { BadgeCheck, BellOff } from "lucide-react";
 import {
   HeaderTools,
   Find,
@@ -17,44 +11,60 @@ import {
 } from "./components/ConversationTools";
 import { Stories } from "./components/Stories";
 import { createRoot } from "react-dom/client";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { applyTheme } from "./glass/theme";
 import {
   conversationStatus,
-  unreadChats,
   groupKey,
   isVerified,
   muted,
 } from "./components/chatPresentation";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import {
-  MessageCircleMore,
-  Users,
-  Megaphone,
-  Phone,
-  Bookmark,
-  Settings,
-  Ghost,
-  X,
-  Minus,
-  Square,
-} from "lucide-react";
+import { MessageCircleMore, Ghost, X, Minus, Square } from "lucide-react";
 import {
   boot,
-  td,
   set,
   update,
-  body,
   useAppStore as useApp,
   select,
 } from "./store/useAppStore";
 import ChatList, { Avatar } from "./components/ChatList";
 import MessageList from "./components/MessageList";
 import AuthModal from "./components/AuthModal";
-import InterfaceCustomizer from "./components/InterfaceCustomizer";
-import SettingsModal from "./components/SettingsModal";
+import Rail from "./workspace/Rail";
+import {
+  Workspace,
+  WorkspaceTabs,
+  WorkspaceSignals,
+  FocusSettings,
+} from "./workspace/WorkspaceTools";
+import { useText } from "./workspace/useText";
+import { lang } from "./workspace/locale";
+import { qualityOf } from "./glass/palette";
+import { profileActive } from "./privacy/profile";
 import "./index.css";
+import "./workspace/workspace.css";
+const InterfaceCustomizer = lazy(
+  () => import("./components/InterfaceCustomizer"),
+);
+const SettingsHub = lazy(() => import("./workspace/SettingsHub"));
+const UpdatesPanel = lazy(() => import("./components/UpdatesPanel"));
+const ChatMedia = lazy(() => import("./workspace/MediaCenter"));
+const CommandCenter = lazy(() => import("./workspace/CommandCenter"));
+const SplitPicker = lazy(() =>
+  import("./workspace/SplitPane").then((m) => ({ default: m.SplitPicker })),
+);
+const SplitPane = lazy(() =>
+  import("./workspace/SplitPane").then((m) => ({ default: m.SplitPane })),
+);
 const win = getCurrentWindow();
 function Calls() {
   const results = useApp((s) => s.calls),
@@ -78,6 +88,7 @@ function Calls() {
   );
 }
 function Modal() {
+  const language = useApp((s) => s.settings.language);
   const modal = useApp((s) => s.modal),
     history = useApp((s) => s.history);
   if (!modal) return null;
@@ -91,44 +102,59 @@ function Modal() {
         <button className="float-right" onClick={() => set({ modal: "" })}>
           <X />
         </button>
-        {modal === "timeline" ? (
-          <Timeline />
-        ) : modal === "export" ? (
-          <Export />
-        ) : modal === "keys" ? (
-          <Shortcuts />
-        ) : modal === "settings" ? (
-          <div className="settings-scroll">
-            <SettingsModal />
-          </div>
-        ) : modal === "style" ? (
-          <InterfaceCustomizer />
-        ) : modal === "calls" ? (
-          <Calls />
-        ) : (
-          <>
-            <h2>История правок</h2>
-            {!history.length && <p>Нет сохранённых версий</p>}
-            {history.map((m, i) => (
-              <article key={i}>
-                <small>{new Date(m.at * 1000).toLocaleString()}</small>
-                <div>{body(m.content)}</div>
-              </article>
-            ))}
-          </>
-        )}
+        <Suspense
+          fallback={
+            <p role="status">
+              {language === "uk"
+                ? "Завантаження…"
+                : language === "en"
+                  ? "Loading…"
+                  : "Загрузка…"}
+            </p>
+          }
+        >
+          {modal === "timeline" ? (
+            <Timeline />
+          ) : modal === "export" ? (
+            <Export />
+          ) : modal === "keys" ? (
+            <Shortcuts />
+          ) : modal === "settings" ? (
+            <div className="settings-scroll">
+              <SettingsHub />
+            </div>
+          ) : modal === "commands" ? (
+            <CommandCenter />
+          ) : modal === "workspace" || modal === "reminders" ? (
+            <Workspace reminders={modal === "reminders"} />
+          ) : modal === "focus" ? (
+            <FocusSettings />
+          ) : modal === "about" ? (
+            <UpdatesPanel />
+          ) : modal === "splitPicker" ? (
+            <SplitPicker />
+          ) : modal === "chatMedia" ? (
+            <ChatMedia />
+          ) : modal === "style" ? (
+            <InterfaceCustomizer />
+          ) : modal === "calls" ? (
+            <Calls />
+          ) : (
+            <HistoryDiff history={history} />
+          )}
+        </Suspense>
       </LiquidGlassPanel>
     </div>
   );
 }
 function Desktop() {
+  const t = useText(),
+    opts = useApp((s) => s.settings);
   useKeys();
-  const enabled = useApp((s) => s.security.enabled),
-    media = useApp((s) => s.mediaId);
+  const media = useApp((s) => s.mediaId);
+  const splitOpen = useApp((s) => !!s.split);
   const find = useApp((s) => s.find);
-  const chats = useApp((s) => s.chats),
-    folders = useApp((s) => s.folders),
-    sidebar = useApp((s) => Number(s.settings.sidebarWidth) || 326);
+  const sidebar = useApp((s) => Number(s.settings.sidebarWidth) || 326);
   const [width, resize] = useState(sidebar);
   const drag = useRef<{ start: number; width: number } | null>(null);
   const constrain = (value: number) =>
@@ -147,8 +173,6 @@ function Desktop() {
   const current = useApp((s) => s.current),
     c = useApp((s) => s.chats[s.current]),
     action = useApp((s) => s.action[s.current]),
-    folder = useApp((s) => s.folder),
-    me = useApp((s) => s.me),
     ghost = useApp((s) => s.settings.ghost);
   const user = useApp((s) => s.userDetails[c?.type?.user_id]),
     group = useApp((s) => s.groupDetails[groupKey(c)]),
@@ -159,89 +183,23 @@ function Desktop() {
     return () => window.clearInterval(timer);
   }, []);
   const status = c
-    ? action || (network ? network : conversationStatus(c, user, now, group))
+    ? (action === "печатает…" ? t("typing") : action) ||
+      (network
+        ? network
+        : conversationStatus(c, user, now, group, opts.language))
     : "";
 
   return (
     <main
       className="desktop"
-      style={{ "--sidebar-width": width + "px" } as CSSProperties}
+      style={
+        {
+          "--sidebar-width": width + "px",
+          "--rail-width": (opts.railWidth || 74) + "px",
+        } as CSSProperties
+      }
     >
-      <LiquidGlassPanel as="nav" className="rail" aria-label="Разделы">
-        {[MessageCircleMore, Users, Megaphone, Phone, Bookmark, Settings].map(
-          (Icon, i) => {
-            const label = [
-              "Чаты",
-              "Группы",
-              "Каналы",
-              "Звонки",
-              "Избранное",
-              "Настройки",
-            ][i];
-            const count =
-              i < 3
-                ? unreadChats(
-                    Object.values(chats),
-                    i === 0 ? "Все" : label,
-                    folders,
-                  )
-                : 0;
-            return (
-              <button
-                key={label}
-                title={label}
-                aria-pressed={
-                  i < 3 ? folder === (i ? label : "Все") : undefined
-                }
-                className={folder === (i ? label : "Все") ? "active" : ""}
-                onClick={() => {
-                  if (i < 3)
-                    set({ folder: i ? label : "Все", query: "", results: [] });
-                  if (i === 3) {
-                    set({ modal: "calls", results: [], query: "" });
-                    td("searchMessages", {
-                      query: "",
-                      filter: { "@type": "searchMessagesFilterCall" },
-                      limit: 50,
-                      "@extra": "calls",
-                    });
-                  }
-                  if (i === 4)
-                    td("createPrivateChat", { user_id: me, "@extra": "saved" });
-                  if (i === 5) set({ modal: "settings" });
-                }}
-              >
-                <span className="rail-icon">
-                  <Icon size={22} />
-                  {count > 0 && (
-                    <span className="rail-badge">
-                      {Math.min(count, 99)}
-                      {count > 99 ? "+" : ""}
-                    </span>
-                  )}
-                </span>
-                <span>{label}</span>
-              </button>
-            );
-          },
-        )}
-        <ArchiveButton />
-        <div className="mt-auto">
-          {enabled && (
-            <button
-              className="w-full"
-              title="Заблокировать"
-              onClick={() => {
-                set({ modal: "", mediaId: 0, viewer: 0 });
-                protect("lock");
-              }}
-            >
-              <LockKeyhole />
-            </button>
-          )}
-          <Accounts />
-        </div>
-      </LiquidGlassPanel>
+      <Rail />
       <ChatList />
       <div
         className="sidebar-resizer"
@@ -324,7 +282,7 @@ function Desktop() {
                 </div>
                 <p
                   className={
-                    action || status === "в сети"
+                    action || status === t("online")
                       ? "chat-status live"
                       : "chat-status"
                   }
@@ -334,16 +292,18 @@ function Desktop() {
               </div>
             </>
           )}
-          {!c && <div className="header-placeholder">Сообщения</div>}
+          {!c && <div className="header-placeholder">{t("messages")}</div>}
           <HeaderTools />
           <button
-            className={ghost ? "primary" : ""}
-            title="Режим призрака"
+            className={profileActive(opts, now) ? "primary" : ""}
+            title={t("ghost")}
             onClick={() => update("ghost", !ghost)}
           >
             <Ghost />
           </button>
         </LiquidGlassPanel>
+        <WorkspaceTabs />
+        <WorkspaceSignals />
         {find && <Find key={"search-" + current} />}
         {current ? (
           <MessageList key={current} />
@@ -352,11 +312,16 @@ function Desktop() {
             <div className="empty-icon">
               <MessageCircleMore size={46} strokeWidth={1.5} />
             </div>
-            <h2>Ваши сообщения</h2>
-            <p>Выберите чат в списке, чтобы начать общение</p>
+            <h2>{t("emptyTitle")}</h2>
+            <p>{t("emptyHint")}</p>
           </div>
         )}
       </section>
+      {splitOpen && (
+        <Suspense fallback={null}>
+          <SplitPane />
+        </Suspense>
+      )}
       <Modal />
       {media !== 0 && <Gallery />}
       {viewer !== 0 && <Stories key={viewer} />}
@@ -366,6 +331,7 @@ function Desktop() {
 }
 function App() {
   const locked = useApp((s) => s.security.locked);
+  const logoutPending = useApp((s) => s.logoutPending);
   const switching = useApp((s) => s.switching);
   const s = useApp((x) => x.settings),
     auth = useApp((x) => x.auth),
@@ -374,11 +340,12 @@ function App() {
     boot().catch((e) => set({ error: String(e) }));
   }, []);
   useEffect(() => {
+    document.documentElement.lang = lang(s.language);
     applyTheme(s);
   }, [s]);
   useEffect(() => {
     invoke("glass", {
-      enabled: s.performance !== "Максимум FPS",
+      enabled: !["performance", "potato"].includes(qualityOf(s.performance)),
       radius: s.blur,
     });
   }, [s.performance, s.blur]);
@@ -403,6 +370,10 @@ function App() {
       {switching !== null ? (
         <main className="center" role="status">
           Переключение на аккаунт {switching}…
+        </main>
+      ) : logoutPending ? (
+        <main className="center" role="status">
+          Завершение сессии Telegram…
         </main>
       ) : locked ? (
         <Locked />

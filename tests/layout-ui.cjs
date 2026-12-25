@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 module.exports = async (context) => {
   const page = await context.newPage();
   try {
-    await page.goto("http://127.0.0.1:4296/");
+    await page.goto(process.env.UI_URL || "http://127.0.0.1:4296/");
     const row = page.locator(".row").first();
     await row.waitFor();
     await row.click();

@@ -1,0 +1,10 @@
+negrGram — third-party dependency notices
+The release workflow generates this file from installed dependency sources.
+For a local distribution build, run:
+  npm ci
+  cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+  python3 scripts/dependency-notices.py
+See package-lock.json and src-tauri/Cargo.lock for the locked component versions.
+TDLib is distributed under the Boost Software License; retained upstream
+license texts and notices are included by the generator when installed.
+This notice does not grant a license to redistribute negrGram itself.

@@ -1,8 +1,8 @@
 use aes_gcm::{
-    aead::{rand_core::RngCore, Aead, OsRng},
-    Aes256Gcm, KeyInit, Nonce,
+    aead::{rand_core::RngCore, OsRng},
+    Aes256Gcm, KeyInit,
 };
-use rusqlite::{functions::FunctionFlags, params, Connection};
+use rusqlite::{params, Connection};
 use std::path::Path;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn cipher(existing: bool, slot: u8) -> Result<Aes256Gcm> {
@@ -22,37 +22,11 @@ fn cipher(existing: bool, slot: u8) -> Result<Aes256Gcm> {
     };
     Aes256Gcm::new_from_slice(&secret).map_err(|_| "Неверный размер ключа".into())
 }
-fn seal(key: &Aes256Gcm, plain: &[u8]) -> rusqlite::Result<Vec<u8>> {
-    let mut nonce = [0; 12];
-    OsRng.fill_bytes(&mut nonce);
-    let mut data = nonce.to_vec();
-    data.extend(
-        key.encrypt(Nonce::from_slice(&nonce), plain)
-            .map_err(|_| rusqlite::Error::InvalidQuery)?,
-    );
-    Ok(data)
-}
-fn open(key: &Aes256Gcm, data: &[u8]) -> rusqlite::Result<Vec<u8>> {
-    if data.len() < 28 {
-        return Err(rusqlite::Error::InvalidQuery);
-    }
-    key.decrypt(Nonce::from_slice(&data[..12]), &data[12..])
-        .map_err(|_| {
-            rusqlite::Error::UserFunctionError("Не удалось проверить подлинность архива".into())
-        })
-}
-pub fn bind(db: &Connection, key: Aes256Gcm) -> Result<()> {
-    let enc = key.clone();
-    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DIRECTONLY;
-    db.create_scalar_function("seal", 1, flags, move |ctx| {
-        seal(&enc, ctx.get_raw(0).as_bytes()?)
-    })?;
-    db.create_scalar_function("unseal", 1, flags, move |ctx| {
-        let bytes = open(&key, ctx.get_raw(0).as_blob()?)?;
-        String::from_utf8(bytes).map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
-    })?;
-    Ok(())
-}
+mod records;
+pub(crate) use records::bind;
+use records::open;
+#[cfg(test)]
+use records::seal;
 pub fn unlock(db: &mut Connection, root: &Path) -> Result<()> {
     let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     bind(
@@ -132,32 +106,140 @@ fn migrate(db: &mut Connection, root: &Path, version: i64) -> Result<()> {
     }
     Ok(())
 }
+pub fn export_media(
+    root: &Path,
+    session: &crate::session::Session,
+    chat: i64,
+    id: i64,
+) -> std::result::Result<Vec<u8>, String> {
+    let db = Connection::open_with_flags(
+        root.join("archive.sqlite"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .map_err(|e| e.to_string())?;
+    let key = cipher(true, session.slot).map_err(|e| e.to_string())?;
+    bind(&db, key.clone()).map_err(|e| e.to_string())?;
+    let generation: String = db
+        .query_row("SELECT generation FROM archive_boot WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .map_err(|_| "Архив ещё не готов")?;
+    if generation != session.generation
+        || !super::storage::may_open_media(&db, chat, id).map_err(|e| e.to_string())?
+    {
+        return Err("Недоступное вложение".into());
+    }
+    let data: Vec<u8> = db
+        .query_row(
+            "SELECT data FROM media WHERE chat=? AND id=? AND length(data)<=67108892",
+            [chat, id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let bytes = open(&key, &data).map_err(|e| e.to_string())?;
+    if !super::storage::may_open_media(&db, chat, id).map_err(|e| e.to_string())? {
+        return Err("Доступ к архиву изменился".into());
+    }
+    Ok(bytes)
+}
 #[tauri::command]
 pub async fn archived_media(
     app: tauri::AppHandle,
     chat: i64,
     id: i64,
-) -> std::result::Result<tauri::ipc::Response, String> {
+    session: crate::session::Session,
+) -> ResultBytes {
     use tauri::Manager;
-    let (path, slot) = {
-        let guard = app.state::<super::security::Guard>();
-        let g = guard.lock().unwrap();
-        g.check()?;
-        (g.root.join("archive.sqlite"), g.session.slot)
-    };
-    tauri::async_runtime::spawn_blocking(move || -> ResultBytes {
-        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    let epoch = crate::transfer::epoch(&app, &session)?;
+    let root = app
+        .state::<super::security::Guard>()
+        .lock()
+        .unwrap()
+        .root
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = export_media(&root, &session, chat, id)?;
+        if crate::transfer::epoch(&app, &session)? != epoch {
+            return Err("Доступ к архиву изменился".into());
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+/// Export the selected account's filtered archive; output path is always chosen
+/// through the native save dialog. Cancellation never leaves a partial export.
+#[tauri::command]
+pub async fn export_archive(
+    app: tauri::AppHandle,
+    session: crate::session::Session,
+    filter: serde_json::Value,
+    format: String,
+) -> std::result::Result<Option<usize>, String> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    if !matches!(format.as_str(), "txt" | "json" | "html")
+        || filter["query"].as_str().unwrap_or("").len() > 8192
+        || !matches!(
+            filter["event"].as_str(),
+            None | Some("" | "edited" | "deleted")
+        )
+    {
+        return Err("Некорректный фильтр архива".into());
+    }
+    let epoch = crate::transfer::epoch(&app, &session)?;
+    let src = app
+        .state::<super::security::Guard>()
+        .lock()
+        .unwrap()
+        .root
+        .join("archive.sqlite");
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(path) = app
+            .dialog()
+            .file()
+            .set_file_name(format!("negrGram-archive.{format}"))
+            .blocking_save_file()
+        else {
+            return Ok(None);
+        };
+        let (destination, mut tmp) = crate::transfer::stage(
+            &app,
+            &session,
+            epoch,
+            &path.into_path().map_err(|e| e.to_string())?,
+        )?;
+        let mut db = Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|e| e.to_string())?;
-        let data: Vec<u8> = db
-            .query_row(
-                "SELECT data FROM media WHERE chat=? AND id=?",
-                [chat, id],
-                |r| r.get(0),
+        bind(&db, cipher(true, session.slot).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let tx = db.transaction().map_err(|e| e.to_string())?;
+        let state = |db: &Connection| {
+            db.query_row(
+                "SELECT generation,rev FROM archive_boot WHERE id=1",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
             )
-            .map_err(|e| e.to_string())?;
-        open(&cipher(true, slot).map_err(|e| e.to_string())?, &data)
-            .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
+        };
+        let access = state(&tx)?;
+        if access.0 != session.generation {
+            return Err("Архив ещё не готов".into());
+        }
+        let check = || -> Result<()> {
+            if crate::transfer::epoch(&app, &session)? != epoch {
+                return Err("Экспорт прерван блокировкой".into());
+            }
+            Ok(())
+        };
+        let n = super::storage::export::write(&tx, &filter, &format, tmp.as_file_mut(), check)
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        if state(&db)? != access {
+            return Err("Права архива изменились во время экспорта".into());
+        }
+        crate::transfer::publish(&app, &session, epoch, &destination, tmp)?;
+        Ok(Some(n))
     })
     .await
     .map_err(|e| e.to_string())?

@@ -205,11 +205,7 @@ impl Files {
 // else. Canonicalize the base (macOS may alias user home paths).
 pub fn media_root(base: &Path, slot: u8) -> std::io::Result<PathBuf> {
     let base = base.canonicalize()?;
-    let profile = match slot {
-        1 => base,
-        2 | 3 => base.join(format!("account-{slot}")),
-        _ => return Err(std::io::ErrorKind::InvalidInput.into()),
-    };
+    let profile = crate::account_slots::current(&base, slot).map_err(std::io::Error::other)?;
     std::fs::create_dir_all(&profile)?;
     if profile.canonicalize()? != profile {
         return Err(std::io::ErrorKind::PermissionDenied.into());

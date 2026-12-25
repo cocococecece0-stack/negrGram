@@ -1,6 +1,37 @@
+import { tr, lang } from "../workspace/locale";
 import type { TD } from "../store/useAppStore";
 
-export function inFolder(chat: TD, folder: string, folders: TD[]): boolean {
+export function inFolder(
+  chat: TD,
+  folder: string,
+  folders: TD[],
+  users: TD = {},
+): boolean {
+  const positions = Array.isArray(chat.positions) ? chat.positions : [];
+  const archived = positions.some(
+    (p: TD) =>
+      p.list?.["@type"] === "chatListArchive" && String(p.order) !== "0",
+  );
+  if (folder === "Архив Telegram") return archived;
+  if (
+    archived &&
+    !positions.some(
+      (p: TD) =>
+        p.list?.["@type"] === "chatListMain" && String(p.order) !== "0",
+    ) &&
+    !folders.some((f) => String(f.id) === folder)
+  )
+    return false;
+  if (folder === "Боты")
+    return (
+      chat.type?.["@type"] === "chatTypePrivate" &&
+      users[chat.type?.user_id]?.type?.["@type"] === "userTypeBot"
+    );
+  if (folder === "Личные")
+    return (
+      ["chatTypePrivate", "chatTypeSecret"].includes(chat.type?.["@type"]) &&
+      users[chat.type?.user_id]?.type?.["@type"] !== "userTypeBot"
+    );
   if (folder === "Все") return true;
   if (folder === "Непрочитанные") return chat.unread_count > 0;
   if (folder === "Каналы") return !!chat.type?.is_channel;
@@ -46,41 +77,45 @@ export function conversationStatus(
   user?: TD,
   now = Date.now(),
   group?: TD,
+  locale: unknown = "ru",
 ) {
   const status = user?.status;
   const members = Number(group?.member_count);
   if (chat.type?.is_channel)
     return members > 0
-      ? "Подписчиков: " + members.toLocaleString("ru")
-      : "Канал";
+      ? tr(locale, "subscribers") + ": " + members.toLocaleString(lang(locale))
+      : tr(locale, "channel");
   if (
     ["chatTypeBasicGroup", "chatTypeSupergroup"].includes(chat.type?.["@type"])
   )
     return members > 0
-      ? "Участников: " + members.toLocaleString("ru")
-      : "Группа";
-  if (user?.type?.["@type"] === "userTypeBot") return "Бот";
+      ? tr(locale, "members") + ": " + members.toLocaleString(lang(locale))
+      : tr(locale, "group");
+  if (user?.type?.["@type"] === "userTypeBot") return tr(locale, "bot");
   switch (status?.["@type"]) {
     case "userStatusOnline":
-      return status.expires * 1000 > now ? "в сети" : "был(а) недавно";
+      return status.expires * 1000 > now
+        ? tr(locale, "online")
+        : tr(locale, "recently");
     case "userStatusOffline":
       return status.was_online
-        ? "был(а) " +
-            new Date(status.was_online * 1000).toLocaleString("ru", {
+        ? tr(locale, "lastSeen") +
+            " " +
+            new Date(status.was_online * 1000).toLocaleString(lang(locale), {
               day: "numeric",
               month: "short",
               hour: "2-digit",
               minute: "2-digit",
             })
-        : "не в сети";
+        : tr(locale, "offline");
     case "userStatusRecently":
-      return "был(а) недавно";
+      return tr(locale, "recently");
     case "userStatusLastWeek":
-      return "был(а) на этой неделе";
+      return tr(locale, "lastWeek");
     case "userStatusLastMonth":
-      return "был(а) в этом месяце";
+      return tr(locale, "lastMonth");
     default:
-      return "Личный чат";
+      return tr(locale, "chatUser");
   }
 }
 

@@ -78,3 +78,143 @@
     background: var(--panel);
   }
 }
+
+/* negrGlass: one transparent, click-through optical rim pass above surfaces.
+   Neither the WebGL stage nor the CSS frosting is allocated per message. */
+#root > .optical-rims {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 4;
+  pointer-events: none;
+  display: block;
+}
+#root > .optical-rims[hidden] {
+  display: none;
+}
+#root > .wall {
+  filter: blur(var(--wall-soften, 0));
+  transform: scale(1.015);
+}
+[data-theme="OLED Black"] #root > .wall:not([style]) {
+  background-image: none;
+}
+:root {
+  font-family: var(--font-family, system-ui, sans-serif);
+}
+#root .liquid:not(.pill),
+#root .date-chip {
+  background: color-mix(
+    in srgb,
+    var(--glass-bg) 96%,
+    var(--wall-tint, transparent)
+  );
+}
+[data-quality="performance"] #root .liquid:not(.pill),
+[data-quality="performance"] #root .date-chip,
+[data-quality="potato"] #root .liquid:not(.pill),
+[data-quality="potato"] #root .date-chip {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: var(--panel);
+}
+#root .sidebar :is(.row, .result) {
+  height: var(--row-height, 64px);
+}
+#root .sidebar .row-avatar .avatar {
+  width: var(--avatar-size, 44px);
+  height: var(--avatar-size, 44px);
+}
+#root .message-item:not(.clustered) {
+  padding-top: var(--bubble-space, 8px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-quality="potato"]):not([data-motion="off"])
+    #root
+    .studio-tabs
+    button,
+  :root:not([data-quality="potato"]):not([data-motion="off"])
+    #root
+    .studio-presets
+    button,
+  :root:not([data-quality="potato"]):not([data-motion="off"])
+    #root
+    .composer
+    button {
+    transition:
+      background-color var(--motion-time, 160ms) ease,
+      transform var(--motion-time, 160ms) cubic-bezier(0.2, 1.45, 0.45, 1);
+  }
+  #root .studio-tabs button:active,
+  #root .studio-presets button:active,
+  #root .composer button:active {
+    transform: scale(0.96);
+  }
+  :root:not([data-quality="potato"]):not([data-motion="off"]) #root .panel {
+    animation: studio-appear var(--motion-time, 160ms) ease-out;
+  }
+  @keyframes studio-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+[data-motion="off"] #root *,
+[data-quality="potato"] #root * {
+  animation-duration: 0s !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+#root {
+  font-family: var(--font-family, system-ui, sans-serif);
+}
+#root svg.lucide {
+  stroke-width: var(--icon-weight, 2);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-quality="potato"]):not([data-motion="off"])
+    #root
+    :is(.ws-menu, .ws-context, .emoji-picker, .compose-context, .hits) {
+    transform-origin: 50% 85%;
+    animation: glass-reveal var(--motion-time, 160ms)
+      cubic-bezier(0.16, 0.9, 0.27, 1);
+  }
+  :root:not([data-quality="potato"]):not([data-motion="off"])
+    #root
+    .lucide-ghost {
+    transition:
+      color var(--motion-time, 160ms),
+      transform var(--motion-time, 160ms) cubic-bezier(0.2, 1.4, 0.4, 1);
+  }
+  #root .primary .lucide-ghost {
+    transform: translateY(-1px);
+  }
+  @keyframes glass-reveal {
+    from {
+      opacity: 0;
+      transform: translateY(2px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+[data-quality="potato"] #root * {
+  box-shadow: none !important;
+  filter: none !important;
+}
+[data-motion="off"]
+  #root
+  :is(.studio-presets, .studio-tabs, .composer)
+  button:active,
+[data-quality="potato"]
+  #root
+  :is(.studio-presets, .studio-tabs, .composer)
+  button:active {
+  transform: none;
+}
