@@ -347,7 +347,10 @@ fn switches_one_slot_at_a_time_even_when_returning_to_the_same_slot() {
         // as Gate::root, while still checking the exact profile selected.
         assert_eq!(
             g.root,
-            profile(dir.path(), current).unwrap().canonicalize().unwrap()
+            profile(dir.path(), current)
+                .unwrap()
+                .canonicalize()
+                .unwrap()
         );
         assert!(!g.accepts(&first));
         assert!(g.switch(next).unwrap());

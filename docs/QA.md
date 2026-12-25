@@ -74,3 +74,12 @@ canonicalize their expected paths before comparing the exact profile
 identity; a Unix alias/symlink rejection regression case was added. No
 production path checks or authorization protections were weakened.
 The updated preview workflow must pass on all platforms before publication.
+
+### Cross-platform CI #15
+
+After canonical-path regression fixes, the CI UI job and all four native Rust
+jobs passed their tests: Linux 46 unit + 19 integration; both macOS jobs 46 unit
++ 18 integration each; Windows 45 unit + 17 integration. The jobs stopped at
+rustfmt because one chained expression in the revised test required wrapping.
+The exact rustfmt change from the runner was applied without altering behavior.
+The next workflow must finish packaging before the preview is published.
