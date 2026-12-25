@@ -41,6 +41,27 @@ const labels = {
   ],
   pending: ["Ожидаем ответ…", "Очікуємо відповідь…", "Waiting for a response…"],
   next: ["Продолжить", "Продовжити", "Continue"],
+  early: [
+    "Если Telegram недоступен напрямую, настройте прокси до ввода номера.",
+    "Якщо Telegram недоступний напряму, налаштуйте проксі до введення номера.",
+    "If Telegram is blocked, set a proxy before entering your number.",
+  ],
+  queued: [
+    "Прокси ожидает настройки ключей приложения.",
+    "Проксі очікує налаштування ключів застосунку.",
+    "Proxy queued until local app credentials are set.",
+  ],
+  applying: ["Применяем прокси…", "Застосовуємо проксі…", "Applying proxy…"],
+  enabled: [
+    "Прокси включён в настройках TDLib.",
+    "Проксі ввімкнено в налаштуваннях TDLib.",
+    "Proxy enabled in TDLib settings.",
+  ],
+  failed: [
+    "Прокси не подтверждён. Откройте настройки подключения.",
+    "Проксі не підтверджено. Відкрийте налаштування з’єднання.",
+    "Proxy not confirmed. Open connection settings.",
+  ],
   profiles: ["Локальные профили", "Локальні профілі", "Local profiles"],
   language: ["Язык", "Мова", "Language"],
 } as const;
@@ -64,96 +85,105 @@ export default function AuthModal() {
   const interrupted = useApp((s) => s.security.interruptedLogout);
   const t = useLocalText(labels);
   const language = useApp((s) => s.settings.language || "ru");
+  const stage = useApp((s) => s.proxyStage);
   const a = useApp((s) => s.auth),
     pending = useApp((s) => s.authPending !== null),
     step = steps[a],
-    params = a === "WaitTdlibParameters";
+    params = a === "WaitTdlibParameters",
+    submitBlocked =
+      pending || (!params && ["queued", "applying", "failed"].includes(stage));
   return (
     <main className="center login">
-      <form
-        className="panel auth"
-        key={a}
-        aria-busy={pending}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (pending || (!params && !step)) return;
-          const d = new FormData(e.currentTarget);
-          if (params)
-            submitAuth(a, "params", {
-              id: Number(d.get("id")),
-              hash: d.get("hash"),
-            });
-          else submitAuth(a, step[2], { [step[3]]: d.get("value") });
-        }}
-      >
+      <section className="panel auth auth-shell">
         <div className="auth-mark">
           <Send size={34} />
         </div>
         <h1>negrGram</h1>
         <p className="auth-subtitle">{t("signIn")}</p>
-        {params ? (
-          <>
-            <label htmlFor="api-id">{t("api")}</label>
-            <input
-              id="api-id"
-              name="id"
-              required
-              disabled={pending}
-              type="number"
-              min="1"
-              max="2147483647"
-              placeholder="api_id"
-            />
-            <input
-              required
-              disabled={pending}
-              aria-label="api_hash"
-              autoComplete="off"
-              name="hash"
-              pattern="[0-9a-fA-F]{32}"
-              type="password"
-              placeholder="api_hash"
-            />
-          </>
-        ) : step ? (
-          <>
-            <label htmlFor="auth-value">
-              {t(step[0] as keyof typeof labels)}
-            </label>
-            <input
-              disabled={pending}
-              id="auth-value"
-              name="value"
-              inputMode={
-                a === "WaitCode"
-                  ? "numeric"
-                  : a === "WaitPhoneNumber"
-                    ? "tel"
-                    : "text"
-              }
-              autoComplete={
-                a === "WaitCode"
-                  ? "one-time-code"
-                  : a === "WaitPhoneNumber"
-                    ? "tel"
-                    : "current-password"
-              }
-              required
-              autoFocus
-              type={a === "WaitPassword" ? "password" : "text"}
-              placeholder={t(step[1] as keyof typeof labels)}
-            />
-          </>
-        ) : (
-          <p>{a ? t("other") + " · " + a : t("connecting")}</p>
-        )}
-        {(params || step) && (
-          <button type="submit" className="primary" disabled={pending}>
-            {pending && <LoaderCircle className="spin" size={18} />}
-            {pending ? t("pending") : t("next")}
-          </button>
-        )}
-      </form>
+        <div className="auth-route">
+          <ProxySettingsButton />
+          <p role="status">{t(stage === "idle" ? "early" : stage)}</p>
+        </div>
+        <form
+          className="auth"
+          key={a}
+          aria-busy={pending}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (submitBlocked || (!params && !step)) return;
+            const d = new FormData(e.currentTarget);
+            if (params)
+              submitAuth(a, "params", {
+                id: Number(d.get("id")),
+                hash: d.get("hash"),
+              });
+            else submitAuth(a, step[2], { [step[3]]: d.get("value") });
+          }}
+        >
+          {params ? (
+            <>
+              <label htmlFor="api-id">{t("api")}</label>
+              <input
+                id="api-id"
+                name="id"
+                required
+                disabled={pending}
+                type="number"
+                min="1"
+                max="2147483647"
+                placeholder="api_id"
+              />
+              <input
+                required
+                disabled={pending}
+                aria-label="api_hash"
+                autoComplete="off"
+                name="hash"
+                pattern="[0-9a-fA-F]{32}"
+                type="password"
+                placeholder="api_hash"
+              />
+            </>
+          ) : step ? (
+            <>
+              <label htmlFor="auth-value">
+                {t(step[0] as keyof typeof labels)}
+              </label>
+              <input
+                disabled={pending}
+                id="auth-value"
+                name="value"
+                inputMode={
+                  a === "WaitCode"
+                    ? "numeric"
+                    : a === "WaitPhoneNumber"
+                      ? "tel"
+                      : "text"
+                }
+                autoComplete={
+                  a === "WaitCode"
+                    ? "one-time-code"
+                    : a === "WaitPhoneNumber"
+                      ? "tel"
+                      : "current-password"
+                }
+                required
+                autoFocus
+                type={a === "WaitPassword" ? "password" : "text"}
+                placeholder={t(step[1] as keyof typeof labels)}
+              />
+            </>
+          ) : (
+            <p>{a ? t("other") + " · " + a : t("connecting")}</p>
+          )}
+          {(params || step) && (
+            <button type="submit" className="primary" disabled={submitBlocked}>
+              {pending && <LoaderCircle className="spin" size={18} />}
+              {pending ? t("pending") : t("next")}
+            </button>
+          )}
+        </form>
+      </section>
       {interrupted && (
         <section className="auth-accounts" role="alert">
           <p>{statusText("interruptedLogout")}</p>
@@ -161,7 +191,6 @@ export default function AuthModal() {
         </section>
       )}
       <div className="auth-accounts">
-        <ProxySettingsButton />
         <p>{t("profiles")}</p>
         <Accounts />
         <label className="auth-language">

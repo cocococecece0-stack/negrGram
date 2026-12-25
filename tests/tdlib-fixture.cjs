@@ -4,12 +4,15 @@ module.exports = async (context) =>
     let emit,
       lock,
       pin = "",
-      slot =
-        location.search === "?authProbe" ? 2 : Number(sessionStorage.slot || 1);
+      slot = ["?authProbe", "?proxyBootstrap"].includes(location.search)
+        ? 2
+        : Number(sessionStorage.slot || 1);
     const session = { slot, generation: crypto.randomUUID() };
     let locked = false;
 
-    window.probeAuth = location.search === "?authProbe";
+    window.probeAuth = ["?authProbe", "?proxyBootstrap"].includes(
+      location.search,
+    );
     window.authCalls = [];
     window.logs = [];
     window.avatarCalls = [];
@@ -214,6 +217,7 @@ module.exports = async (context) =>
         if (k === "start") {
           setTimeout(() => {
             if (slot === 2) {
+              if (location.search === "?proxyBootstrap") return;
               emit({
                 "@type": "updateAuthorizationState",
                 authorization_state: {

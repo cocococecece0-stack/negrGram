@@ -113,7 +113,7 @@ npm run tauri build
 Подробнее: [архитектура](docs/ARCHITECTURE.md), [QA и воспроизводимые
 измерения](docs/QA.md), [CHANGELOG](CHANGELOG.md). CI проверяет Rust,
 TypeScript, TDLib offline и браузерную регрессию. Разработка в отдельной
-ветке создаёт артефакты для проверки. Коммит с точным заголовком Preview negrGram v1.4.1 в proxy-update публикует только pre-release v1.4.1-preview.1 после всех зелёных проверок. Обычный push ветки не публикует
+ветке создаёт артефакты для проверки. Коммит с точным заголовком Preview negrGram v1.4.2 в proxy-update публикует только pre-release v1.4.2-preview.1 после всех зелёных проверок. Обычный push ветки не публикует
 стабильный релиз. [GitHub Actions](https://github.com/cocococecece0-stack/negrGram/actions)
 показывает фактические результаты каждой платформы.
 

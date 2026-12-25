@@ -9,3 +9,25 @@
   min-width: 116px;
   padding: 5px 8px;
 }
+
+.auth-shell > form.auth {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  gap: 9px;
+}
+.auth-route {
+  display: grid;
+  justify-items: center;
+  gap: 5px;
+}
+.auth-route .proxy-open {
+  border: var(--line);
+  background: var(--selection);
+  padding: 8px 15px;
+}
+.auth-route p {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}

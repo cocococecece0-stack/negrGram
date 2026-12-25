@@ -1,7 +1,7 @@
 {
   "productName": "negrGram",
   "identifier": "app.negrgram.desktop",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

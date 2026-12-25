@@ -10,6 +10,42 @@ export const labels = {
     "Використовуйте довірений сервер: його власник бачить вашу IP-адресу. Це не системний VPN.",
     "Use a trusted server: its operator can see your IP address. This is not a system VPN.",
   ],
+  early: [
+    "Прокси можно указать прямо сейчас, до ввода номера и без соединения с Telegram.",
+    "Проксі можна вказати вже зараз, до введення номера й без з’єднання з Telegram.",
+    "Set a proxy now, before entering a phone number or connecting to Telegram.",
+  ],
+  staged: [
+    "Прокси в очереди, но ещё не включён. Вернитесь ко входу. Если нужны ключи приложения, введите их. Номер пока не нужен.",
+    "Проксі в черзі, але ще не ввімкнено. Поверніться до входу. Якщо потрібні ключі застосунку, введіть їх. Номер поки не потрібен.",
+    "Proxy queued, not yet enabled. Return to sign-in and enter app credentials if requested. You do not need a phone number yet.",
+  ],
+  applying: [
+    "TDLib применяет прокси…",
+    "TDLib застосовує проксі…",
+    "TDLib is applying this proxy…",
+  ],
+  back: ["Вернуться ко входу", "Повернутися до входу", "Return to sign-in"],
+  already_applying: [
+    "Настройка уже применяется. Проверьте выбранный маршрут.",
+    "Налаштування вже застосовується. Перевірте вибраний маршрут.",
+    "Setup has already started. Check the selected route.",
+  ],
+  route_pending: [
+    "Дождитесь завершения настройки прокси.",
+    "Дочекайтеся завершення налаштування проксі.",
+    "Wait for the pending proxy change.",
+  ],
+  route_failed: [
+    "Прокси не подтверждён. Проверьте настройки или выберите прямое подключение.",
+    "Проксі не підтверджено. Перевірте налаштування або виберіть пряме з’єднання.",
+    "Proxy not confirmed. Reconfigure it or explicitly choose a direct connection.",
+  ],
+  choose_direct: [
+    "Подключаться напрямую",
+    "Підключатися напряму",
+    "Use a direct connection",
+  ],
   known: ["Сохранённые прокси", "Збережені проксі", "Saved proxies"],
   chosen: ["Включён", "Увімкнено", "Enabled"],
   add: ["Добавить прокси", "Додати проксі", "Add proxy"],

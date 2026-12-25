@@ -1,4 +1,5 @@
 mod auth_flow;
+mod login_route;
 mod photo_picker;
 use super::{models::*, storage};
 use auth_flow::{AuthFlow, Step};
@@ -87,6 +88,23 @@ pub fn run(
         let msg = CString::new(q.to_string()).unwrap();
         unsafe { send(client, msg.as_ptr()) }
     };
+    let network = |online: bool| {
+        let ty = if online {
+            "networkTypeOther"
+        } else {
+            "networkTypeNone"
+        };
+        push(
+            json!({"@type":"setNetworkType","type":{"@type":ty}}),
+            &Json::Null,
+            false,
+        );
+    };
+    // Enqueue offline before any parameters or auth work. Browser online events
+    // are only availability hints, not permission to connect during registration.
+    network(false);
+    let mut route = login_route::LoginRoute::default();
+    let mut staged: Option<(Json, u64)> = None;
     let (tx, events) = mpsc::channel();
     let handle = app.clone();
     let dir = root.clone();
@@ -118,6 +136,17 @@ pub fn run(
     let mut avatar_poll = Instant::now();
     push(json!({"@type":"getAuthorizationState"}), &s, false);
     loop {
+        if let Some((_, ticket)) = staged.as_ref() {
+            let guard = app.state::<crate::security::Guard>();
+            let g = guard.lock().unwrap();
+            if g.check_epoch(&session, *ticket).is_err() {
+                staged = None;
+                route.finish(false);
+                if g.accepts(&session) {
+                    tx.send(json!({"@type":"proxyStage","state":"failed"}))?;
+                }
+            }
+        }
         for mut q in rx.try_iter().take(100) {
             let gate = app.state::<crate::security::Guard>();
             let mut g = gate.lock().unwrap();
@@ -164,10 +193,58 @@ pub fn run(
             }
             match kind(&q) {
                 "proxy" => {
-                    if closing || !proxy_initialized {
+                    let op = q["op"].as_str().unwrap_or("");
+                    if closing {
+                        tx.send(crate::proxy::failure(&q, "no_longer_current"))?;
+                        continue;
+                    }
+                    if op == "cancel" {
+                        if staged.take().is_some() {
+                            route.cancel();
+                            tx.send(json!({"@type":"proxyStage","state":"idle"}))?;
+                            tx.send(
+                                json!({"@type":"proxyResult","op":op,"token":q["token"],"ok":true}),
+                            )?;
+                        } else {
+                            tx.send(crate::proxy::failure(&q, "already_applying"))?;
+                        }
+                        continue;
+                    }
+                    let mutation = matches!(op, "add" | "enable" | "disable" | "remove");
+                    if !proxy_initialized && !matches!(op, "add" | "list") {
                         tx.send(crate::proxy::failure(&q, "initialization_required"))?;
+                        continue;
+                    }
+                    let gate_route = mutation && (!ready || !route.allowed());
+                    if gate_route {
+                        if !route.begin() {
+                            tx.send(crate::proxy::failure(&q, "route_pending"))?;
+                            continue;
+                        }
+                        if let Some(online) = route.transition() {
+                            network(online);
+                        }
+                    }
+                    if !proxy_initialized && op == "add" {
+                        // Return a distinct staged (not enabled) receipt. Retain
+                        // secrets only in this worker, and recheck the epoch
+                        // immediately before dispatch after local DB init.
+                        tx.send(json!({"@type":"proxyStage","state":"queued"}))?;
+                        tx.send(json!({"@type":"proxyResult","op":op,"token":q["token"],"ok":true,"queued":true}))?;
+                        staged = Some((q, ticket));
                     } else {
-                        push(crate::proxy::start(q, ticket), &s, false);
+                        if gate_route {
+                            tx.send(json!({"@type":"proxyStage","state":"applying"}))?;
+                        }
+                        let mut cmd = crate::proxy::start(q, ticket);
+                        cmd["@extra"]["ngProxy"]["routeGate"] = json!(gate_route);
+                        push(cmd, &s, false);
+                    }
+                }
+                "setNetworkType" => {
+                    route.availability(kind(&q["type"]) != "networkTypeNone");
+                    if let Some(online) = route.transition() {
+                        network(online);
                     }
                 }
                 "refreshAfterLock" => {
@@ -257,7 +334,6 @@ pub fn run(
                 | "loadActiveStories"
                 | "getStory"
                 | "closeStory"
-                | "setNetworkType"
                 | "openStory"
                 | "downloadFile"
                 | "forwardMessages"
@@ -285,6 +361,16 @@ pub fn run(
                     Ok(q) => {
                         if step == Step::Parameters {
                             credentials = Some(json!({"id":q["api_id"], "hash":q["api_hash"]}));
+                        }
+                        if step != Step::Parameters {
+                            if !route.authorize() {
+                                auth.finish(serial, true);
+                                tx.send(json!({"@type":"error","code":409,"message":"Прокси не готов. Завершите настройку или явно выберите прямое подключение.","@extra":q["@extra"]}))?;
+                                continue;
+                            }
+                            if let Some(online) = route.transition() {
+                                network(online);
+                            }
                         }
                         push(q, &s, false);
                     }
@@ -358,10 +444,31 @@ pub fn run(
                         .as_u64()
                         .is_none_or(|e| g.check_epoch(&session, e).is_err())
                 {
+                    if tag["routeGate"] == true {
+                        route.finish(false);
+                        tx.send(json!({"@type":"proxyStage","state":"failed"}))?;
+                    }
                     tx.send(crate::proxy::failure(tag, "no_longer_current"))?;
                 } else {
                     match crate::proxy::reply(&v, tag) {
-                        crate::proxy::Reply::Emit(redacted) => tx.send(redacted)?,
+                        crate::proxy::Reply::Emit(redacted) => {
+                            if tag["routeGate"] == true {
+                                let ok = redacted["ok"] == true;
+                                route.finish(ok);
+                                if let Some(online) = route.transition() {
+                                    network(online);
+                                }
+                                let state = if !ok {
+                                    "failed"
+                                } else if tag["op"] == "add" || tag["op"] == "enable" {
+                                    "enabled"
+                                } else {
+                                    "idle"
+                                };
+                                tx.send(json!({"@type":"proxyStage","state":state}))?;
+                            }
+                            tx.send(redacted)?;
+                        }
                         crate::proxy::Reply::Send(next) => push(next, &s, false),
                     }
                 }
@@ -477,6 +584,21 @@ pub fn run(
                             | "authorizationStateClosing"
                             | "authorizationStateClosed"
                     );
+                if proxy_initialized {
+                    if let Some((q, ticket)) = staged.take() {
+                        let guard = app.state::<crate::security::Guard>();
+                        let g = guard.lock().unwrap();
+                        if !closing && g.check_epoch(&session, ticket).is_ok() {
+                            let mut cmd = crate::proxy::start(q, ticket);
+                            cmd["@extra"]["ngProxy"]["routeGate"] = json!(true);
+                            tx.send(json!({"@type":"proxyStage","state":"applying"}))?;
+                            push(cmd, &s, false);
+                        } else {
+                            route.finish(false);
+                            tx.send(json!({"@type":"proxyStage","state":"failed"}))?;
+                        }
+                    }
+                }
                 if state == "authorizationStateLoggingOut" {
                     logout_confirmed = true;
                 }
@@ -540,6 +662,11 @@ pub fn run(
                     let g = gate.lock().unwrap();
                     if !g.accepts(&session) {
                         continue;
+                    }
+                    if route.authorize() {
+                        if let Some(online) = route.transition() {
+                            network(online);
+                        }
                     }
                     if let (Some(params), Ok(entry)) = (credentials.take(), &api) {
                         let _ = entry.set_password(&params.to_string());

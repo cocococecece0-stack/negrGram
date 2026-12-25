@@ -39,18 +39,24 @@ function ProxyDialog({ close }: { close: () => void }) {
   const t = useLocalText(labels),
     dialog = useRef<HTMLDialogElement>(null),
     live = useRef(true),
-    inFlight = useRef(false);
+    inFlight = useRef(false),
+    listRevision = useRef(0);
   const slot = useAppStore((s) => s.security.slot),
-    auth = useAppStore((s) => s.auth);
+    auth = useAppStore((s) => s.auth),
+    stage = useAppStore((s) => s.proxyStage);
+  const closing = ["LoggingOut", "Closing", "Closed"].includes(auth);
   const ready =
     !!auth &&
     !["WaitTdlibParameters", "LoggingOut", "Closing", "Closed"].includes(auth);
   const [entries, setEntries] = useState<ProxyEntry[] | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState<Label | null>(null);
-  const [edit, setEdit] = useState(false),
+  const [edit, setEdit] = useState(!ready),
     [remove, setRemove] = useState<number | null>(null);
   const [pings, setPings] = useState<Record<number, number>>({});
+  const [listing, setListing] = useState(false);
+  const queued = stage === "queued",
+    applying = stage === "applying";
   const enabled = entries?.find((x) => x.enabled);
   useEffect(() => {
     live.current = true;
@@ -59,14 +65,35 @@ function ProxyDialog({ close }: { close: () => void }) {
     el?.showModal();
     return () => {
       live.current = false;
+      ++listRevision.current;
       el?.close();
       if (focused instanceof HTMLElement && focused.isConnected)
         focused.focus();
     };
   }, []);
+  // Loading a saved list is informational, never a prerequisite to adding a
+  // proxy. Drop older list snapshots as soon as a route mutation starts.
+  const refresh = async () => {
+    const revision = ++listRevision.current;
+    setListing(true);
+    try {
+      const { proxies = [] } = await proxyRequest(td, { op: "list" });
+      if (live.current && revision === listRevision.current) {
+        setEntries(proxies);
+        if (proxies.length === 0) setEdit(true);
+      }
+    } catch (e) {
+      if (live.current && revision === listRevision.current)
+        setError(errorKey(e));
+    } finally {
+      if (live.current && revision === listRevision.current) setListing(false);
+    }
+  };
   const execute = async (op: Request) => {
-    if (!ready || !live.current || inFlight.current) return;
+    if (closing || !live.current || inFlight.current) return;
     inFlight.current = true;
+    ++listRevision.current;
+    setListing(false);
     setBusy(true);
     setError(null);
     setRemove(null);
@@ -77,19 +104,10 @@ function ProxyDialog({ close }: { close: () => void }) {
         if (r.latencyMs !== undefined)
           setPings((prev) => ({ ...prev, [op.id]: r.latencyMs! }));
       } else {
-        // A completed native mutation is real even when the subsequent refresh fails.
-        // Never present old data (or a merely queued IPC request) as applied.
-        if (op.op !== "list") {
-          setEntries(null);
-          setEdit(false);
-          setPings({});
-        }
-        const list =
-          op.op === "list" ? r : await proxyRequest(td, { op: "list" });
-        if (!live.current) return;
-        const items = list.proxies || [];
-        setEntries(items);
-        if (items.length === 0) setEdit(true);
+        setEntries(null);
+        setPings({});
+        setEdit(op.op === "cancel");
+        if (!r.queued && op.op !== "cancel") void refresh();
       }
     } catch (e) {
       if (live.current) {
@@ -107,8 +125,8 @@ function ProxyDialog({ close }: { close: () => void }) {
     }
   };
   useEffect(() => {
-    if (ready) void execute({ op: "list" });
-  }, [ready]);
+    if (ready && !queued && !applying && !inFlight.current) void refresh();
+  }, [ready, stage]);
   return (
     <dialog
       ref={dialog}
@@ -145,7 +163,7 @@ function ProxyDialog({ close }: { close: () => void }) {
         </button>
       </div>
       <div className="proxy-body">
-        {entries !== null && (
+        {entries !== null && !queued && !applying && (
           <div className="proxy-route">
             <Radio size={17} />
             <div>
@@ -156,27 +174,57 @@ function ProxyDialog({ close }: { close: () => void }) {
             </div>
           </div>
         )}
-        {!ready && (
-          <p className="proxy-hint" role="status">
-            {auth === "WaitTdlibParameters"
-              ? t("initialization_required")
-              : t("loading")}
-          </p>
+        {!ready && !closing && !queued && !applying && (
+          <p className="proxy-hint">{t("early")}</p>
         )}
-        {ready && (
+        {closing ? (
+          <p role="status">{t("no_longer_current")}</p>
+        ) : (
           <>
-            <div className="proxy-section-head">
-              <h3>{t("known")}</h3>
-              <button
-                type="button"
-                aria-label={t("refresh")}
-                title={t("refresh")}
-                disabled={busy}
-                onClick={() => void execute({ op: "list" })}
-              >
-                <RotateCw size={15} />
-              </button>
-            </div>
+            {(queued || applying) && (
+              <div className="proxy-hint">
+                <p role="status">{t(queued ? "staged" : "applying")}</p>
+                {queued && (
+                  <button
+                    type="button"
+                    data-testid="proxy-cancel-stage"
+                    disabled={busy}
+                    onClick={() => void execute({ op: "cancel" })}
+                  >
+                    {t("cancel")}
+                  </button>
+                )}
+                <button type="button" onClick={close}>
+                  {t("back")}
+                </button>
+              </div>
+            )}
+            {stage === "failed" && (
+              <div className="proxy-error" role="alert">
+                <p>{t("route_failed")}</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void execute({ op: "disable" })}
+                >
+                  {t("choose_direct")}
+                </button>
+              </div>
+            )}
+            {ready && (
+              <div className="proxy-section-head">
+                <h3>{t("known")}</h3>
+                <button
+                  type="button"
+                  aria-label={t("refresh")}
+                  title={t("refresh")}
+                  disabled={busy || listing || queued || applying}
+                  onClick={() => void refresh()}
+                >
+                  <RotateCw size={15} />
+                </button>
+              </div>
+            )}
             {entries?.map((p) => (
               <section
                 className="proxy-row"
@@ -270,30 +318,32 @@ function ProxyDialog({ close }: { close: () => void }) {
                 {t(error)}
               </p>
             )}
-            {edit ? (
-              <ProxyEditor
-                busy={busy}
-                onCancel={() => {
-                  setEdit(false);
-                  setError(null);
-                }}
-                onSave={(c) => void execute({ op: "add", ...c })}
-              />
-            ) : (
-              <button
-                type="button"
-                className="proxy-add"
-                data-testid="proxy-add"
-                disabled={busy}
-                onClick={() => {
-                  setEdit(true);
-                  setError(null);
-                }}
-              >
-                <Plus size={16} />
-                {t("add")}
-              </button>
-            )}
+            {!queued &&
+              !applying &&
+              (edit ? (
+                <ProxyEditor
+                  busy={busy}
+                  onCancel={() => {
+                    setEdit(false);
+                    setError(null);
+                  }}
+                  onSave={(c) => void execute({ op: "add", ...c })}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="proxy-add"
+                  data-testid="proxy-add"
+                  disabled={busy}
+                  onClick={() => {
+                    setEdit(true);
+                    setError(null);
+                  }}
+                >
+                  <Plus size={16} />
+                  {t("add")}
+                </button>
+              ))}
           </>
         )}
         <p className="proxy-footnote">{t("trusted")}</p>

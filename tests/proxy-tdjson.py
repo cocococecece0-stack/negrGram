@@ -64,16 +64,22 @@ class Client:
     def __enter__(self):
         return self
 
-    def boot(self):
+    def boot(self, early_proxy=None):
         self.call("getAuthorizationState", "authorizationStateWaitTdlibParameters")
         # TDLib queues both operations below until the local parameters arrive.
         network = self.request("setNetworkType", type={"@type": "networkTypeNone"})
+        early_add = (self.request("addProxy", proxy=early_proxy, enable=True)
+                     if early_proxy is not None else None)
         early_list = self.request("getProxies")
         self.call("setTdlibParameters", database_directory=str(self.root),
                   files_directory=str(self.root / "files"), use_test_dc=True,
                   api_id=1, api_hash="0" * 32, system_language_code="en",
                   device_model="Offline QA", system_version="1", application_version="1")
         self.wait(network, "ok")
+        if early_add is not None:
+            row = self.wait(early_add, "addedProxy")
+            assert row["is_enabled"] is True
+            assert row["proxy"]["server"] == early_proxy["server"]
         entries = self.wait(early_list, "addedProxies")["proxies"]
         self.call("getAuthorizationState", "authorizationStateWaitPhoneNumber")
         return entries
@@ -140,7 +146,8 @@ def run():
         mtproto = {"@type": "proxy", "server": "127.0.0.1", "port": 443,
                    "type": {"@type": "proxyTypeMtproto", "secret": "0123456789abcdef" * 2}}
         with Client(slot1) as a:
-            assert a.boot() == []
+            early = a.boot(early_proxy=socks)
+            assert len(early) == 1 and enabled(early) == [early[0]["id"]]
             verify_local_route(a)
             one = a.call("addProxy", "addedProxy", proxy=socks, enable=True)
             two = a.call("addProxy", "addedProxy", proxy=mtproto, enable=True)
@@ -167,5 +174,5 @@ def run():
 
 if __name__ == "__main__":
     run()
-    print("Pinned TDLib proxy lifecycle passed: pre-auth, SOCKS5 + MTProto, "
+    print("Pinned TDLib proxy lifecycle passed: queued addProxy before setTdlibParameters, SOCKS5 + MTProto, "
           "enable/disable, dedupe, isolation, restart, removal, error and a loopback SOCKS5 ping refusal.")

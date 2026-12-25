@@ -70,6 +70,7 @@ interface State {
   editing?: { chat_id: number; id: number; text: string; entities?: Mark[]; token?: string };
   target?: number;
   calls: TD[];
+  proxyStage: "idle" | "queued" | "applying" | "enabled" | "failed";
   auth: string;
   authPending: string | null;
   error: string;
@@ -112,6 +113,7 @@ export const useAppStore = create<State>(() => ({
   stories: {},
   network: "",
   calls: [],
+  proxyStage: "idle",
   auth: "",
   authPending: null,
   error: "",
@@ -427,6 +429,10 @@ export function load(chat_list: TD = { "@type": "chatListMain" }) {
 }
 function event(v: TD) {
   if (consumeProxyResult(v)) return;
+  if (v["@type"] === "proxyStage") {
+    if (["idle", "queued", "applying", "enabled", "failed"].includes(v.state)) set({ proxyStage: v.state });
+    return;
+  }
   v = presentEvent(v);
   if (resolveAction(v)) return;
   const k = v["@type"],

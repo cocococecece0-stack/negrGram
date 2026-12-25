@@ -1,9 +1,13 @@
 import type { ProxyConfig, ProxyEntry } from "./model";
 export type Request =
   | ({ op: "add" } & ProxyConfig)
-  | { op: "list" | "disable" }
+  | { op: "list" | "disable" | "cancel" }
   | { op: "enable" | "ping" | "remove"; id: number };
-export type Response = { proxies?: ProxyEntry[]; latencyMs?: number };
+export type Response = {
+  proxies?: ProxyEntry[];
+  latencyMs?: number;
+  queued?: boolean;
+};
 type Send = (
   type: string,
   data: Record<string, unknown>,
@@ -16,6 +20,8 @@ type Pending = {
 const pending = new Map<string, Pending>();
 const knownCodes = new Set([
   "initialization_required",
+  "already_applying",
+  "route_pending",
   "no_longer_current",
   "not_found",
   "ping_failed",
@@ -97,7 +103,7 @@ export function consumeProxyResult(v: Record<string, unknown>) {
     )
       p.finish({ latencyMs: Math.round(v.latencyMs) });
     else p.finish(undefined, "unexpected_response");
-  } else p.finish({});
+  } else p.finish(p.op === "add" && v.queued === true ? { queued: true } : {});
   return true;
 }
 export function cancelProxyRequests() {

@@ -105,7 +105,7 @@ pub fn validated(q: &Json) -> Result<Json, String> {
         "add" if q["kind"] == "mtproto" => &["server", "port", "kind", "secret"],
         "add" if q["kind"] == "socks5" => &["server", "port", "kind", "username", "password"],
         "enable" | "remove" | "ping" => &["id"],
-        "list" | "disable" => &[],
+        "list" | "disable" | "cancel" => &[],
         _ => return Err(BAD.into()),
     };
     if !q.as_object().is_some_and(|o| {
@@ -133,6 +133,7 @@ pub fn validated(q: &Json) -> Result<Json, String> {
             };
             json!({"@type":"addProxy","proxy":{"@type":"proxy","server":host,"port":port,"type":ty},"enable":true})
         }
+        "cancel" => Json::Null, // Worker-only: never forwarded to TDLib.
         "list" => json!({"@type":"getProxies"}),
         "disable" => json!({"@type":"disableProxy"}),
         "enable" | "remove" => {
@@ -217,7 +218,8 @@ pub fn reply(v: &Json, tag: &Json) -> Reply {
             };
             result["latencyMs"] = json!((s * 1000.).round() as u64);
         }
-        ("add", "addedProxy") | ("enable" | "disable" | "remove", "ok") => {}
+        ("add", "addedProxy") if v["is_enabled"] == true => {}
+        ("enable" | "disable" | "remove", "ok") => {}
         _ => return error("unexpected_response"),
     }
     Reply::Emit(result)

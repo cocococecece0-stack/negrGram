@@ -100,3 +100,14 @@ TCP connection and rejected the handshake without forwarding any traffic. No
 public proxy, phone number or personal account was used; live Telegram sign-in
 and reachability from a particular Russian network remain unverified. See the
 [setup and local-test instructions](PROXY.md).
+
+### 1.4.2: first-screen proxy regression
+
+The proxy Playwright test begins with an unlocked profile but **no native auth
+state at all**. It verifies early editing, draft retention across the initial
+state change, a queued receipt distinct from an enabled route, cancellation,
+availability of manual application credentials, and withholding phone
+submission until the route is applied. The native fixture additionally queues
+an actual `addProxy(enable=true)` before `setTdlibParameters`. It gets an enabled
+route from TDLib before providing any number or making any external connection.
+Credentials and proxy addresses in these tests are local fixtures.

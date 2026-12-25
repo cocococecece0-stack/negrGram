@@ -28,6 +28,7 @@ docs/screenshots/12-webkitgtk.png
 docs/screenshots/13-optics-ultimate-demo.png
 docs/screenshots/14-tide-ultimate-demo.png
 docs/screenshots/15-proxy-login-demo.png
+docs/screenshots/16-proxy-first-screen.png
 index.html
 logo.png
 logo.svg
@@ -118,6 +119,7 @@ src-tauri/src/storage/policy.rs
 src-tauri/src/storage/revisions.rs
 src-tauri/src/tdlib.rs
 src-tauri/src/tdlib/auth_flow.rs
+src-tauri/src/tdlib/login_route.rs
 src-tauri/src/tdlib/photo_picker.rs
 src-tauri/src/theme_settings.rs
 src-tauri/src/transfer.rs

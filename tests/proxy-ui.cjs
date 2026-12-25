@@ -13,6 +13,16 @@ async function installTransport(page) {
       ops: [],
       wrongSessionSent: false,
       failPing: false,
+      early: location.search === "?proxyBootstrap",
+      staged: null,
+      activate() {
+        if (!this.staged) throw Error("no staged route");
+        window.push({ "@type": "proxyStage", state: "applying" });
+        rows.push(this.staged);
+        this.staged = null;
+        this.early = false;
+        window.push({ "@type": "proxyStage", state: "enabled" });
+      },
     });
     api.invoke = async (method, args) => {
       const q = args?.q;
@@ -70,14 +80,26 @@ async function installTransport(page) {
         result.proxies = rows.map((r) => ({ ...r }));
       } else if (op === "add") {
         for (const row of rows) row.enabled = false;
-        rows.push({
+        const row = {
           id: rows.length + 1,
           kind: q.kind,
           server: q.server,
           port: q.port,
           enabled: true,
-        });
+        };
+        if (qa.early) {
+          qa.staged = row;
+          result.queued = true;
+          window.push({ "@type": "proxyStage", state: "queued" });
+        } else rows.push(row);
+      } else if (op === "cancel") {
+        qa.staged = null;
+        window.push({ "@type": "proxyStage", state: "idle" });
       } else if (op === "disable" || op === "enable") {
+        window.push({
+          "@type": "proxyStage",
+          state: op === "disable" ? "idle" : "enabled",
+        });
         for (const row of rows)
           row.enabled = op === "enable" && row.id === q.id;
       } else if (op === "ping") {
@@ -113,33 +135,51 @@ module.exports = async function proxyUi(context) {
   const pick = (id) => page.getByTestId("proxy-" + id);
   const operations = () => page.evaluate(() => window.proxyQA.ops);
   try {
-    await page.goto(new URL("?authProbe", base).href);
-    await page.locator("form.auth [name=id]").waitFor();
+    await page.goto(new URL("?proxyBootstrap", base).href);
+    await pick("settings").waitFor();
     await installTransport(page);
-    // No native call may hang the development credentials form.
-    await pick("settings").click();
-    await pick("dialog")
-      .getByRole("status")
-      .getByText(/до ввода номера/)
-      .waitFor();
-    assert.deepEqual(await operations(), []);
-    await pick("dialog").getByRole("button", { name: "Закрыть" }).click();
-    // A release with built-in application params reaches WaitPhoneNumber
-    // locally. No number, login code or real external proxy is needed.
-    await page.evaluate(() =>
-      window.push({
-        "@type": "updateAuthorizationState",
-        authorization_state: { "@type": "authorizationStateWaitPhoneNumber" },
-      }),
-    );
-    await page.locator("form.auth [name=value]").waitFor();
+    // First render, no TDLib authorization event and no list response.
     await pick("settings").click();
     await pick("editor").waitFor();
+    assert.deepEqual(await operations(), []);
+    await page.screenshot({
+      path: path.join(
+        process.env.SCREENSHOT_DIR || "docs/screenshots",
+        "16-proxy-first-screen.png",
+      ),
+    });
+    await pick("link").fill(
+      "tg://socks?server=127.0.0.1&port=1080&user=qa-user&pass=qa-password-only",
+    );
+    await pick("import").click();
+    const state = (step) =>
+      page.evaluate(
+        (s) =>
+          window.push({
+            "@type": "updateAuthorizationState",
+            authorization_state: { "@type": "authorizationState" + s },
+          }),
+        step,
+      );
+    // A late WaitTdlibParameters must not tear down the open form/draft.
+    await state("WaitTdlibParameters");
+    assert.equal(await pick("port").inputValue(), "1080");
+    await pick("save").click();
+    await pick("cancel-stage").waitFor();
+    assert.deepEqual(await operations(), ["add"]);
+    assert.equal(
+      await pick("row-1").count(),
+      0,
+      "queued route displayed as enabled",
+    );
+    await pick("cancel-stage").click();
+    await pick("editor").waitFor();
+    assert.deepEqual(await operations(), ["add", "cancel"]);
     await pick("server").fill("127.0.0.1");
     await pick("port").fill("70000");
     if (await pick("save").isEnabled()) await pick("save").click();
     assert.ok(
-      !(await operations()).includes("add"),
+      (await operations()).filter((x) => x === "add").length === 1,
       "invalid port reached IPC",
     );
     await pick("port").fill("1080");
@@ -147,6 +187,30 @@ module.exports = async function proxyUi(context) {
     await pick("password").fill("qa-password-only");
     assert.equal(await pick("password").getAttribute("type"), "password");
     await pick("save").click();
+    await pick("cancel-stage").waitFor();
+    await pick("dialog")
+      .getByRole("button", { name: "Вернуться ко входу" })
+      .click();
+    assert.equal(await page.locator("form.auth [name=id]").isEnabled(), true);
+    assert.equal(
+      await page.locator("form.auth button[type=submit]").isEnabled(),
+      true,
+    );
+    await state("WaitPhoneNumber");
+    assert.equal(
+      await page.locator("form.auth button[type=submit]").isDisabled(),
+      true,
+    );
+    await page.evaluate(() => window.proxyQA.activate());
+    await page
+      .locator(".auth-route")
+      .getByText(/Прокси включён/)
+      .waitFor();
+    assert.equal(
+      await page.locator("form.auth button[type=submit]").isEnabled(),
+      true,
+    );
+    await pick("settings").click();
     const first = pick("row-1"),
       second = pick("row-2");
     await first.getByText(/127\.0\.0\.1/).waitFor();
@@ -173,7 +237,7 @@ module.exports = async function proxyUi(context) {
     assert.equal(await pick("secret").getAttribute("type"), "password");
     assert.equal(
       (await operations()).filter((op) => op === "add").length,
-      1,
+      2,
       "import applied without consent",
     );
     await pick("save").click();
@@ -210,6 +274,39 @@ module.exports = async function proxyUi(context) {
       await page.evaluate(() => window.authCalls.length),
       0,
       "proxy touched account auth",
+    );
+
+    await pick("dialog").getByRole("button", { name: "Закрыть" }).click();
+    // A native route failure must not become permission for a direct number request.
+    const beforeFailure = await operations();
+    await page.evaluate(() =>
+      window.push({ "@type": "proxyStage", state: "failed" }),
+    );
+    assert.equal(
+      await page.locator("form.auth button[type=submit]").isDisabled(),
+      true,
+    );
+    await pick("settings").click();
+    await pick("dialog").getByRole("alert").waitFor();
+    assert.equal(
+      (await operations()).filter((x) => x === "disable").length,
+      beforeFailure.filter((x) => x === "disable").length,
+    );
+    await pick("dialog")
+      .getByRole("button", { name: "Подключаться напрямую" })
+      .click();
+    await pick("dialog").getByRole("alert").waitFor({ state: "detached" });
+    await pick("dialog").getByRole("button", { name: "Закрыть" }).click();
+    assert.equal(
+      await page.locator("form.auth button[type=submit]").isEnabled(),
+      true,
+    );
+    await page.locator("form.auth [name=value]").fill("+12025550123");
+    await page.locator("form.auth button[type=submit]").click();
+    await page.waitForFunction(() => window.authCalls.length === 1);
+    assert.equal(
+      await page.evaluate(() => window.authCalls[0].command),
+      "setAuthenticationPhoneNumber",
     );
 
     // A fresh, authorized fixture account opens the same production component
