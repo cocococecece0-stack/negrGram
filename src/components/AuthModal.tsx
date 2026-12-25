@@ -1,4 +1,5 @@
 import { useText } from "../workspace/useText";
+import { ProxySettingsButton } from "../features/proxy/ProxySettings";
 import { Accounts } from "./DesktopTools";
 import { Send, LoaderCircle } from "lucide-react";
 import {
@@ -160,6 +161,7 @@ export default function AuthModal() {
         </section>
       )}
       <div className="auth-accounts">
+        <ProxySettingsButton />
         <p>{t("profiles")}</p>
         <Accounts />
         <label className="auth-language">

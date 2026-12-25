@@ -8,6 +8,7 @@ mod message_actions;
 mod models;
 mod portable;
 mod privacy_settings;
+mod proxy;
 mod security;
 mod session;
 mod startup;

@@ -9,6 +9,7 @@ TREE.txt
 docs/ARCHITECTURE.md
 docs/NEGRGLASS.md
 docs/PRIVACY_ARCHIVE.md
+docs/PROXY.md
 docs/QA.md
 docs/WORKSPACE.md
 docs/screenshots/01-login.png
@@ -26,6 +27,7 @@ docs/screenshots/12-studio-ultimate-demo.png
 docs/screenshots/12-webkitgtk.png
 docs/screenshots/13-optics-ultimate-demo.png
 docs/screenshots/14-tide-ultimate-demo.png
+docs/screenshots/15-proxy-login-demo.png
 index.html
 logo.png
 logo.svg
@@ -104,6 +106,7 @@ src-tauri/src/message_actions.rs
 src-tauri/src/models.rs
 src-tauri/src/portable.rs
 src-tauri/src/privacy_settings.rs
+src-tauri/src/proxy.rs
 src-tauri/src/security.rs
 src-tauri/src/session.rs
 src-tauri/src/startup.rs
@@ -155,6 +158,12 @@ src/features/messages/preview.ts
 src/features/messages/strings.ts
 src/features/messages/text.ts
 src/features/messages/useMessageText.ts
+src/features/proxy/ProxyEditor.tsx
+src/features/proxy/ProxySettings.tsx
+src/features/proxy/labels.ts
+src/features/proxy/model.ts
+src/features/proxy/proxy.css
+src/features/proxy/transport.ts
 src/glass/LiquidGlassPanel.tsx
 src/glass/engine.ts
 src/glass/gpuBudget.ts
@@ -214,6 +223,9 @@ tests/messages-ui.cjs
 tests/native-login.sh
 tests/optics-ui.cjs
 tests/privacy-ui.cjs
+tests/proxy-tdjson.py
+tests/proxy-ui.cjs
+tests/proxy.test.ts
 tests/run-ui.py
 tests/scroll-bench.cjs
 tests/smoke.cjs

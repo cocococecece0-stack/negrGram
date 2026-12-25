@@ -83,3 +83,20 @@ jobs passed their tests: Linux 46 unit + 19 integration; both macOS jobs 46 unit
 rustfmt because one chained expression in the revised test required wrapping.
 The exact rustfmt change from the runner was applied without altering behavior.
 The next workflow must finish packaging before the preview is published.
+
+### 1.4.1: Telegram proxy checks
+
+The Linux production React build passed the complete Playwright suite, including
+the proxy dialog before phone entry and in Settings, all three desktop viewport
+checks, and the required WebGL and GPU-disabled runs. The browser transport was
+a synthetic Tauri boundary; the [proxy screenshot](screenshots/15-proxy-login-demo.png)
+shows loopback fixture entries, not real servers.
+
+A separate test ran against the pinned native TDLib before phone authorization.
+Both proxy types were added and switched; disabling, removing, failed ID lookup,
+isolation of two temporary profiles and persistence after restart were verified.
+The real `pingProxy` contacted a loopback SOCKS5 listener, which accepted the
+TCP connection and rejected the handshake without forwarding any traffic. No
+public proxy, phone number or personal account was used; live Telegram sign-in
+and reachability from a particular Russian network remain unverified. See the
+[setup and local-test instructions](PROXY.md).

@@ -107,6 +107,7 @@ pub fn run(
     let mut voices = std::collections::HashMap::new();
     let mut seq = 0i64;
     let mut ready = false;
+    let mut proxy_initialized = false;
     let mut credentials = None;
     let api = keyring::Entry::new("app.negrgram.desktop", "telegram-app");
     let mut closing = false;
@@ -141,6 +142,10 @@ pub fn run(
             let ticket = q["@gateEpoch"].as_u64().unwrap_or(g.epoch);
             if kind(&q) != "close" && g.check_epoch(&session, ticket).is_err() {
                 if g.accepts(&session) {
+                    if kind(&q) == "proxy" {
+                        tx.send(crate::proxy::failure(&q, "no_longer_current"))?;
+                        continue;
+                    }
                     let mut extra = q["@extra"].clone();
                     if let Some(step) = Step::from_command(kind(&q)) {
                         extra["authStep"] = json!(step.label());
@@ -158,6 +163,13 @@ pub fn run(
                 obj.remove("@gateEpoch");
             }
             match kind(&q) {
+                "proxy" => {
+                    if closing || !proxy_initialized {
+                        tx.send(crate::proxy::failure(&q, "initialization_required"))?;
+                    } else {
+                        push(crate::proxy::start(q, ticket), &s, false);
+                    }
+                }
                 "refreshAfterLock" => {
                     push(
                         json!({"@type":"getAuthorizationState","@extra":{"afterUnlock":true}}),
@@ -340,6 +352,25 @@ pub fn run(
             if !g.accepts(&session) {
                 continue;
             }
+            if let Some(tag) = v["@extra"].get("ngProxy") {
+                if closing
+                    || tag["epoch"]
+                        .as_u64()
+                        .is_none_or(|e| g.check_epoch(&session, e).is_err())
+                {
+                    tx.send(crate::proxy::failure(tag, "no_longer_current"))?;
+                } else {
+                    match crate::proxy::reply(&v, tag) {
+                        crate::proxy::Reply::Emit(redacted) => tx.send(redacted)?,
+                        crate::proxy::Reply::Send(next) => push(next, &s, false),
+                    }
+                }
+                continue;
+            }
+            if matches!(kind(&v), "addedProxy" | "addedProxies" | "proxy") {
+                // An uncorrelated native proxy object is never a UI event.
+                continue;
+            }
             let sources = app.state::<crate::export_source::Registry>();
             let mut src = sources.lock().unwrap();
             src.observe(&v);
@@ -438,6 +469,14 @@ pub fn run(
             }
             "updateAuthorizationState" => {
                 let state = kind(&v["authorization_state"]);
+                proxy_initialized = state.starts_with("authorizationState")
+                    && !matches!(
+                        state,
+                        "authorizationStateWaitTdlibParameters"
+                            | "authorizationStateLoggingOut"
+                            | "authorizationStateClosing"
+                            | "authorizationStateClosed"
+                    );
                 if state == "authorizationStateLoggingOut" {
                     logout_confirmed = true;
                 }

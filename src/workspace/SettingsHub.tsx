@@ -6,6 +6,7 @@ import {
   ArchiveSettings,
   NotificationSettings,
 } from "../components/PrivacyArchiveSettings";
+import { ProxySettingsButton } from "../features/proxy/ProxySettings";
 import { SecuritySettings, Accounts } from "../components/DesktopTools";
 import { useText } from "./useText";
 import { normalized } from "./model";
@@ -97,6 +98,11 @@ export default function SettingsHub() {
           </select>
         </label>
       ),
+    },
+    {
+      key: "proxySettings",
+      words: "прокси проксі сеть мережа подключение соединение connection network proxy MTProto SOCKS5",
+      content: <ProxySettingsButton />,
     },
     {
       key: "account",

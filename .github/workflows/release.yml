@@ -1,7 +1,7 @@
 name: Desktop CI
 on:
   push:
-    branches: [main, ultimate-development]
+    branches: [main, ultimate-development, proxy-update]
     tags: ['v*.*.*']
   pull_request:
   workflow_dispatch:
@@ -39,7 +39,7 @@ jobs:
               subject=event.get("head_commit",{}).get("message","").splitlines()
               if subject and subject[0].startswith("Release negrGram v"):
                   assert subject[0] == "Release negrGram v" + version, "Release commit version mismatch"
-          if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/ultimate-development":
+          if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") in ("refs/heads/ultimate-development", "refs/heads/proxy-update"):
               subject=json.load(open(os.environ["GITHUB_EVENT_PATH"])).get("head_commit",{}).get("message","").splitlines()
               if subject and subject[0].startswith("Preview negrGram v"):
                   assert subject[0] == "Preview negrGram v" + version, "Preview commit version mismatch"
@@ -47,6 +47,7 @@ jobs:
               assert os.environ["GITHUB_REF_NAME"] in ("v"+version, "v"+version+"-preview.1")
           PY
       - run: python3 tests/tdjson-offline.py
+      - run: python3 tests/proxy-tdjson.py
       - run: npm test
       - run: npm run build
       - run: bash tests/ui.sh
@@ -95,7 +96,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          save-if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) }}
+          save-if: ${{ !(startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) }}
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -121,7 +122,7 @@ jobs:
           retention-days: 14
       - name: Validate release configuration
         if: >-
-          startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
+          startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
         shell: bash
         env:
           NEGRGRAM_TDLIB_API_ID: ${{ secrets.NEGRGRAM_TDLIB_API_ID }}
@@ -132,8 +133,8 @@ jobs:
       - name: Prepare verified Apple Silicon TDLib on Intel
         if: matrix.target && github.event_name != 'pull_request'
         env:
-          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
-          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
+          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
+          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
         run: |
           set -euo pipefail
           node --input-type=module <<'JS'
@@ -151,8 +152,8 @@ jobs:
           npm run tauri build -- --target aarch64-apple-darwin --bundles app
       - if: github.event_name != 'pull_request' && !matrix.target
         env:
-          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
-          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
+          NEGRGRAM_TDLIB_API_ID: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_ID || '' }}
+          NEGRGRAM_TDLIB_API_HASH: ${{ (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))) && secrets.NEGRGRAM_TDLIB_API_HASH || '' }}
         run: npm run tauri build -- --bundles "${{ matrix.bundles }}"
       - name: Package and verify macOS disk image
         if: runner.os == 'macOS' && github.event_name != 'pull_request'
@@ -197,7 +198,7 @@ jobs:
     permissions:
       contents: write
     if: >-
-      startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && github.ref == 'refs/heads/ultimate-development' && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
+      startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release negrGram v')) || (github.event_name == 'push' && (github.ref == 'refs/heads/ultimate-development' || github.ref == 'refs/heads/proxy-update') && startsWith(github.event.head_commit.message, 'Preview negrGram v'))
     needs: [desktop, ui]
     runs-on: ubuntu-latest
     steps:
@@ -223,7 +224,7 @@ jobs:
           sha256sum -c SHA256SUMS
           version=$(node -p "require('../package.json').version")
           tag="v$version"
-          if [[ "$GITHUB_REF_NAME" == ultimate-development ]]; then
+          if [[ "$GITHUB_REF_NAME" == ultimate-development || "$GITHUB_REF_NAME" == proxy-update ]]; then
             tag="$tag-preview.1"
             gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "negrGram Ultimate Preview $version" --notes-file ../RELEASE.md --repo "$GITHUB_REPOSITORY" ./*
           elif [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == "$tag-preview.1" ]]; then

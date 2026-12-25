@@ -4,6 +4,7 @@ export type Language = "ru" | "uk" | "en";
 export const strings = {
   ...privacyStrings,
   ...securityStrings,
+  proxySettings: ["Прокси", "Проксі", "Proxy"],
   archiveShort: ["Архив ТГ", "Архів ТГ", "Archived"],
   pick: ["Выбрать чаты", "Вибрати чати", "Select chats"],
   selected: ["Выбрано", "Вибрано", "Selected"],

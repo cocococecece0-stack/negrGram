@@ -1,0 +1,229 @@
+/* Scoped to the portal: preserve the login layout and system dialog focus. */
+.proxy-open,
+.proxy-add {
+  color: var(--accent);
+  font-weight: 550;
+}
+.proxy-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(436px, calc(100vw - 24px));
+  max-height: calc(100vh - 28px);
+  max-height: calc(100dvh - 28px);
+  padding: 0;
+  border: var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 94%, var(--chat-bg));
+  box-shadow: 0 20px 64px #0006;
+  color: var(--text);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.proxy-dialog::backdrop {
+  background: #06111c82;
+}
+.proxy-header {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  border-bottom: var(--line);
+  padding: 15px 17px;
+}
+.proxy-emblem {
+  width: 36px;
+  height: 36px;
+  background: var(--selection);
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+}
+.proxy-header h2 {
+  font-size: 17px;
+  line-height: 1.25;
+}
+.proxy-header p {
+  margin-top: 2px;
+  font-size: 12px;
+}
+.proxy-dismiss {
+  margin-left: auto;
+  align-self: flex-start;
+}
+.proxy-body {
+  display: grid;
+  gap: 12px;
+  padding: 15px 17px;
+}
+.proxy-route {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-bottom: 10px;
+  border-bottom: var(--line);
+  min-width: 0;
+}
+.proxy-route > svg {
+  color: var(--accent);
+  flex: none;
+}
+.proxy-route strong,
+.proxy-route small {
+  display: block;
+  text-align: start;
+}
+.proxy-route strong,
+.proxy-endpoint strong {
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.proxy-route small {
+  font-size: 11px;
+}
+.proxy-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.proxy-section-head h3 {
+  font-size: 13px;
+  font-weight: 600;
+}
+.proxy-section-head button,
+.proxy-actions button {
+  padding: 5px 7px;
+  min-height: 30px;
+}
+.proxy-row {
+  border-bottom: var(--line);
+  padding: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.proxy-endpoint {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+.proxy-endpoint small,
+.proxy-actions,
+.proxy-enabled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.proxy-enabled {
+  gap: 1px;
+  color: var(--accent);
+}
+.proxy-actions {
+  gap: 1px;
+}
+.proxy-actions button,
+.proxy-confirm button,
+.proxy-link button {
+  font-size: 12px;
+}
+.proxy-confirm {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.proxy-confirm p {
+  width: 100%;
+}
+.proxy-confirm button:last-child {
+  color: var(--accent);
+}
+.proxy-editor {
+  border-top: var(--line);
+  padding-top: 8px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.proxy-editor fieldset {
+  display: grid;
+  gap: 9px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.proxy-dialog .proxy-field {
+  display: grid;
+  align-items: start;
+  justify-content: stretch;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+.proxy-field input,
+.proxy-field select {
+  color: var(--text);
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  font-size: 14px;
+  min-height: 35px;
+}
+.proxy-address,
+.proxy-auth-fields,
+.proxy-link {
+  display: grid;
+  gap: 8px;
+  align-items: end;
+}
+.proxy-address {
+  grid-template-columns: minmax(0, 1fr) 76px;
+}
+.proxy-auth-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.proxy-link {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.proxy-link button {
+  border: var(--line);
+  height: 35px;
+}
+.proxy-save {
+  width: 100%;
+  margin-top: 3px;
+}
+.proxy-add {
+  justify-self: start;
+}
+.proxy-error {
+  border-inline-start: 2px solid var(--accent);
+  padding: 5px 9px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.proxy-status,
+.proxy-hint,
+.proxy-footnote {
+  font-size: 12px;
+}
+.proxy-footnote {
+  line-height: 1.45;
+}
+@media (max-width: 340px) {
+  .proxy-auth-fields {
+    grid-template-columns: 1fr;
+  }
+  .proxy-body,
+  .proxy-header {
+    padding: 12px;
+  }
+}

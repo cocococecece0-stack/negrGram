@@ -92,12 +92,17 @@ npm run tauri dev
 Не переносите `node_modules` между платформами: `prepare.mjs` копирует
 подходящую библиотеку TDLib из установленной зависимости.
 
+## Подключение через прокси
+
+Настройка SOCKS5 или MTProto доступна прямо при входе и в настройках. Используйте прокси, которому доверяете; проверка задержки не гарантирует доступность Telegram из конкретной сети. [Инструкция](docs/PROXY.md).
+
 ## Сборка, тесты и обновления
 
 ```sh
 npm run build
 npm test
 python3 tests/tdjson-offline.py
+python3 tests/proxy-tdjson.py
 bash tests/ui.sh
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo fetch --locked --manifest-path src-tauri/Cargo.toml
@@ -108,7 +113,7 @@ npm run tauri build
 Подробнее: [архитектура](docs/ARCHITECTURE.md), [QA и воспроизводимые
 измерения](docs/QA.md), [CHANGELOG](CHANGELOG.md). CI проверяет Rust,
 TypeScript, TDLib offline и браузерную регрессию. Разработка в отдельной
-ветке создаёт артефакты для проверки. Коммит с точным заголовком Preview negrGram v1.4.0 публикует только pre-release v1.4.0-preview.1 после всех зелёных проверок. Обычный push ветки не публикует
+ветке создаёт артефакты для проверки. Коммит с точным заголовком Preview negrGram v1.4.1 в proxy-update публикует только pre-release v1.4.1-preview.1 после всех зелёных проверок. Обычный push ветки не публикует
 стабильный релиз. [GitHub Actions](https://github.com/cocococecece0-stack/negrGram/actions)
 показывает фактические результаты каждой платформы.
 

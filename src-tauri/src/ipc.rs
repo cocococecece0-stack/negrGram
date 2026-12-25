@@ -53,6 +53,9 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
         return Err(BAD.into());
     }
     let k = kind(&q).to_owned();
+    if k == "proxy" {
+        return crate::proxy::validated(&q);
+    }
     if k == "settings" {
         return Ok(json!({"@type":"settings","value":crate::transfer::settings(&q["value"])?}));
     }
@@ -161,10 +164,22 @@ mod tests {
             "close",
             "destroy",
             "execute",
+            "getProxies",
+            "addProxy",
+            "enableProxy",
+            "disableProxy",
+            "removeProxy",
+            "pingProxy",
         ] {
             assert!(validated(json!({"@type":name})).is_err());
         }
-        for reserved in ["authRequest", "avatarDownload", "voice", "authStep"] {
+        for reserved in [
+            "authRequest",
+            "avatarDownload",
+            "voice",
+            "authStep",
+            "ngProxy",
+        ] {
             assert!(validated(json!({"@type":"getMe","@extra":{(reserved):1}})).is_err());
         }
         assert!(validated(json!({"@type":"downloadFile","file_id":0,"priority":20})).is_err());
