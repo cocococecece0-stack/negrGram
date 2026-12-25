@@ -15,7 +15,13 @@ import {
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => ({})) }));
 beforeEach(() => {
   vi.clearAllMocks();
-  set({ settings: defaults, drafts: {}, current: 0 });
+  set({
+    settings: defaults,
+    drafts: {},
+    current: 0,
+    security: { slot: 1, generation: "test", locked: false },
+    switching: null,
+  });
 });
 it.each(["openMessageContent", "openStory", "closeStory", "sendChatAction"])(
   "ghost blocks %s",
@@ -57,7 +63,11 @@ it("only exports transcript fields", () => {
   expect(JSON.stringify(row)).not.toContain("secret");
 });
 it("does not start TDLib behind PIN", async () => {
-  vi.mocked(invoke).mockResolvedValueOnce({ locked: true });
+  vi.mocked(invoke).mockResolvedValueOnce({
+    slot: 1,
+    generation: "test",
+    locked: true,
+  });
   await protect("state");
   expect(get().security.locked).toBe(true);
   expect(invoke).toHaveBeenCalledOnce();

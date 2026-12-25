@@ -11,6 +11,7 @@ import {
 import {
   body,
   protect,
+  switchAccount,
   td,
   select,
   set,
@@ -28,7 +29,7 @@ export function Accounts() {
           title={"Аккаунт " + n}
           aria-pressed={slot === n}
           disabled={slot === n}
-          onClick={() => td("switch", { slot: n })}
+          onClick={() => switchAccount(n)}
         >
           {n}
         </button>

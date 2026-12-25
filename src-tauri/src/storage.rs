@@ -2,7 +2,7 @@ use super::models::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 use std::{collections::HashSet, path::PathBuf, sync::mpsc::Receiver};
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub fn init(db: &Connection) -> Result<()> {
     db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA secure_delete=ON;
@@ -115,11 +115,17 @@ fn change(db: &Connection, v: &Json) -> Result<()> {
     }
     Ok(())
 }
-pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -> Result<()> {
+pub fn worker(
+    app: &AppHandle,
+    root: PathBuf,
+    rx: Receiver<Json>,
+    mut s: Json,
+    session: crate::session::Session,
+) -> Result<()> {
     let mut db = Connection::open(root.join("archive.sqlite"))?;
     init(&db)?;
     let unlocked = super::vault::unlock(&mut db, &root).is_ok();
-    app.emit("td", json!({"@type":"vault","ready":unlocked}))?;
+    session.send(app, "td", json!({"@type":"vault","ready":unlocked}))?;
     if unlocked {
         db.execute("DELETE FROM attachments", [])?;
     }
@@ -143,7 +149,7 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
                 "settings" => {
                     s = v["value"].clone();
                     if let Err(e) = save(&root, &s) {
-                        app.emit("failure", e.to_string())?;
+                        session.failure(app, e.to_string())?;
                     }
                     continue;
                 }
@@ -155,7 +161,7 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
                     preserve(&t, &v["file"])?
                 }
                 "clear" | "timeline" if !unlocked => {
-                    app.emit("failure", "Архив заблокирован")?;
+                    session.failure(app, "Архив заблокирован")?;
                     continue;
                 }
                 "clear" => clear(&t)?,
@@ -232,7 +238,7 @@ pub fn worker(app: &AppHandle, root: PathBuf, rx: Receiver<Json>, mut s: Json) -
             db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
         }
         for v in out {
-            app.emit("td", v)?;
+            session.send(app, "td", v)?;
         }
     }
     Ok(())

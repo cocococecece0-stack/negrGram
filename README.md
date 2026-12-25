@@ -1,4 +1,4 @@
-# negrGram 1.2.0
+# negrGram 1.2.1
 
 Неофициальный клиент Telegram с тремя локальными профилями. Перед распространением проверьте действующие [условия Telegram API](https://core.telegram.org/api/terms), в частности требования к статусу, подтверждениям прочтения и удалению данных. Функции приватности и локального архива могут противоречить этим условиям. Подписание и нотариализация не настроены.
 
@@ -89,15 +89,15 @@ npm run tauri build
 
 На каждый push в main GitHub Actions запускает Desktop CI. Вкладка Actions содержит установщики для Windows x64, macOS Intel и Apple Silicon, Linux x64, а также снимки интерфейса. Срок хранения артефактов составляет 14 дней. Для pull request выполняются проверки без упаковки. Доступен ручной запуск workflow_dispatch.
 
-Публикация GitHub Release происходит только для тега версии, например v1.2.0, после успешных проверок и сборки всех пяти пакетов. Версии в package.json, Cargo.toml, tauri.conf.json и теге должны совпадать. Релиз включает SHA256SUMS.
+Публикация GitHub Release для тега версии (например, v1.2.1) происходит после успешных проверок и сборки всех пяти пакетов. Версии в package.json, Cargo.toml, tauri.conf.json и теге должны совпадать. Релиз включает SHA256SUMS.
 
 ## Linux AppImage из комплекта
 
 Собран на Ubuntu 24.04 x86_64. Включает tdjson, требует системные GTK3, WebKitGTK 4.1 и совместимую glibc. Например, на Debian 13 установите libwebkit2gtk-4.1-0 и libgtk-3-0t64. При отсутствии FUSE используйте флаг --appimage-extract-and-run.
 
 ```sh
-chmod +x ubuntu-24.04-negrGram_1.2.0_amd64.AppImage
-./ubuntu-24.04-negrGram_1.2.0_amd64.AppImage
+chmod +x ubuntu-24.04-negrGram_1.2.1_amd64.AppImage
+./ubuntu-24.04-negrGram_1.2.1_amd64.AppImage
 ```
 
 ## Данные и ограничения

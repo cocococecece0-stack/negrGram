@@ -1,24 +1,44 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod models;
 mod security;
+mod session;
 mod storage;
 mod tdlib;
 mod transfer;
 mod vault;
 use models::*;
+use session::Session;
 use std::sync::{mpsc, Mutex};
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 #[tauri::command]
-fn request(app: tauri::AppHandle, client: tauri::State<Client>, q: Json) -> Result<(), String> {
+fn request(
+    app: tauri::AppHandle,
+    client: tauri::State<Client>,
+    session: Session,
+    q: Json,
+) -> Result<(), String> {
     let guard = app.state::<security::Guard>();
     let mut g = guard.lock().unwrap();
     g.check()?;
+    if !g.accepts(&session) {
+        return Err("Сеанс аккаунта сменился".into());
+    }
     if kind(&q) == "switch" {
-        g.switch(u8::try_from(id(&q["slot"])).map_err(|e| e.to_string())?)?;
-        return client
-            .0
-            .send(serde_json::json!({"@type":"close"}))
-            .map_err(|e| e.to_string());
+        if !g.switch(u8::try_from(id(&q["slot"])).map_err(|e| e.to_string())?)? {
+            return Ok(());
+        }
+        // The old root remains immutable until the worker drains and exits.
+        // No receiver may exist yet (or initialization may already have failed).
+        let not_started = app
+            .state::<Mutex<Option<mpsc::Receiver<Json>>>>()
+            .lock()
+            .unwrap()
+            .is_some();
+        if not_started || client.0.send(serde_json::json!({"@type":"close"})).is_err() {
+            drop(g);
+            app.restart()
+        }
+        return Ok(());
     }
     if kind(&q) == "sendMessage"
         && (kind(&q["input_message_content"]) != "inputMessageText"
@@ -34,11 +54,15 @@ fn request(app: tauri::AppHandle, client: tauri::State<Client>, q: Json) -> Resu
 fn start(
     app: tauri::AppHandle,
     rx: tauri::State<Mutex<Option<mpsc::Receiver<Json>>>>,
+    session: Session,
 ) -> Result<Json, String> {
     let root = {
         let guard = app.state::<security::Guard>();
         let g = guard.lock().unwrap();
         g.check()?;
+        if !g.accepts(&session) {
+            return Err("Сеанс аккаунта сменился".into());
+        }
         g.root.clone()
     };
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -49,8 +73,11 @@ fn start(
     if let Some(r) = rx.lock().unwrap().take() {
         let s = settings.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            if let Err(e) = tdlib::run(&app, root, r, s) {
-                let _ = app.emit("failure", e.to_string());
+            if let Err(e) = tdlib::run(&app, root, r, s, session.clone()) {
+                if !session.is_current(&app) {
+                    app.restart()
+                }
+                let _ = session.failure(&app, e);
             }
         });
     }

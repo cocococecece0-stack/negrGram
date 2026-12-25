@@ -1,12 +1,13 @@
 {
   "name": "negrgram",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
+    "tauri:private": "node --env-file=.env ./node_modules/@tauri-apps/cli/tauri.js",
     "prepare": "node prepare.mjs",
     "test": "vitest run"
   },

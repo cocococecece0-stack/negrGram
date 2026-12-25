@@ -29,9 +29,15 @@ const { chromium } = require("playwright");
       let emit,
         lock,
         pin = "",
-        slot = Number(sessionStorage.slot || 1);
+        slot =
+          location.search === "?authProbe"
+            ? 2
+            : Number(sessionStorage.slot || 1);
+      const session = { slot, generation: crypto.randomUUID() };
       let locked = false;
 
+      window.probeAuth = location.search === "?authProbe";
+      window.authCalls = [];
       window.logs = [];
       window.push = (x) => emit(x);
       const t = Date.UTC(2026, 0, 12, 11, 24) / 1000;
@@ -62,8 +68,12 @@ const { chromium } = require("playwright");
         },
         transformCallback: (f) => f,
         invoke: async (k, a) => {
-          if (k === "plugin:event|listen" && a.event === "td")
-            emit = (v) => a.handler({ payload: v });
+          if (k === "plugin:event|listen" && a.event === "td") {
+            emit = (v) => a.handler({ payload: { session, payload: v } });
+            window.pushScoped = (source, payload) =>
+              a.handler({ payload: { session: source, payload } });
+            window.testSession = session;
+          }
           if (k === "plugin:event|listen" && a.event === "locked")
             lock = () => {
               locked = true;
@@ -77,8 +87,14 @@ const { chromium } = require("playwright");
               locked = false;
             }
             window.idle = lock;
-            return { locked, enabled: !!pin, slot, minutes: 5 };
+            return { locked, enabled: !!pin, ...session, minutes: 5 };
           }
+          if (
+            (k === "request" || k === "start") &&
+            (a.session?.slot !== slot ||
+              a.session?.generation !== session.generation)
+          )
+            throw Error("Stale session request");
           if (k === "transfer") {
             window.saved = a;
             return a.op === "import" ? { accent: "#258ae0" } : true;
@@ -87,6 +103,19 @@ const { chromium } = require("playwright");
             sessionStorage.slot = a.q.slot;
             location.reload();
             return;
+          }
+          const command = a?.q?.["@type"];
+          if (
+            window.probeAuth &&
+            [
+              "params",
+              "setAuthenticationPhoneNumber",
+              "checkAuthenticationCode",
+              "checkAuthenticationPassword",
+            ].includes(command)
+          ) {
+            window.authCalls.push({ command, auth: a.q["@extra"].auth });
+            return; // IPC accepted; the test controls the later TDLib events.
           }
           if (a?.q?.["@type"] === "params") {
             emit({
@@ -249,6 +278,8 @@ const { chromium } = require("playwright");
         },
       };
     });
+    await require("./auth-ui.cjs")(context);
+    if (process.env.AUTH_ONLY === "1") return;
     await p.goto("http://127.0.0.1:4296/");
     const snap = async (name) => {
       await p.waitForTimeout(380);
@@ -544,15 +575,38 @@ const { chromium } = require("playwright");
     await p.evaluate(() => window.idle());
     await p.locator('[name="pin"]').fill("123456");
     await p.getByText("Разблокировать").click();
+    const firstSession = await p.evaluate(() => window.testSession);
     await p.getByTitle("Аккаунт 2").click();
     await p.getByPlaceholder("api_id").waitFor();
+    await p.evaluate(
+      (old) =>
+        window.pushScoped(old, {
+          "@type": "updateAuthorizationState",
+          authorization_state: { "@type": "authorizationStateReady" },
+        }),
+      firstSession,
+    );
+    if (!(await p.getByPlaceholder("api_id").isVisible()))
+      throw Error("Slot 1 ready event affected slot 2");
     await snap("01-login");
     await p.getByPlaceholder("api_id").fill("12345");
     await p.getByPlaceholder("api_hash").fill("a".repeat(32));
     await p.getByText("Продолжить").click();
     await p.getByText("Номер телефона").waitFor();
+    await p.getByTitle("Аккаунт 3").click();
+    await p.locator(".row").first().waitFor();
     await p.getByTitle("Аккаунт 1").click();
     await p.locator(".row").first().waitFor();
+    await p.evaluate(
+      (old) =>
+        window.pushScoped(old, {
+          "@type": "updateAuthorizationState",
+          authorization_state: { "@type": "authorizationStateWaitCode" },
+        }),
+      firstSession,
+    );
+    if (!(await p.locator(".row").first().isVisible()))
+      throw Error("Previous generation of slot 1 affected the reopened slot");
     for (const width of [930, 1280]) {
       await p.setViewportSize({ width, height: 760 });
       await p.locator(".row").first().click();
