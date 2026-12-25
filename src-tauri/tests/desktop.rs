@@ -1,5 +1,7 @@
 #[path = "../src/security.rs"]
 mod security;
+#[path = "../src/session.rs"]
+mod session;
 #[path = "../src/transfer.rs"]
 mod transfer;
 use serde_json::json;

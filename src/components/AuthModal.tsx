@@ -1,6 +1,6 @@
 import { Accounts } from "./DesktopTools";
 import { Send } from "lucide-react";
-import { useAppStore as useApp, td, TD } from "../store/useAppStore";
+import { useAppStore as useApp, submitAuth, TD } from "../store/useAppStore";
 const steps: TD = {
   WaitPhoneNumber: [
     "Номер телефона",
@@ -23,6 +23,7 @@ const steps: TD = {
 };
 export default function AuthModal() {
   const a = useApp((s) => s.auth),
+    pending = useApp((s) => s.authPending !== null),
     step = steps[a],
     params = a === "WaitTdlibParameters";
   return (
@@ -30,12 +31,17 @@ export default function AuthModal() {
       <form
         className="panel auth"
         key={a}
+        aria-busy={pending}
         onSubmit={(e) => {
           e.preventDefault();
+          if (pending || (!params && !step)) return;
           const d = new FormData(e.currentTarget);
           if (params)
-            td("params", { id: Number(d.get("id")), hash: d.get("hash") });
-          else td(step[2], { [step[3]]: d.get("value") });
+            submitAuth(a, "params", {
+              id: Number(d.get("id")),
+              hash: d.get("hash"),
+            });
+          else submitAuth(a, step[2], { [step[3]]: d.get("value") });
         }}
       >
         <Send className="logo" size={58} />
@@ -44,9 +50,18 @@ export default function AuthModal() {
         {params ? (
           <>
             <label>Ключи приложения с my.telegram.org</label>
-            <input name="id" required type="number" placeholder="api_id" />
+            <input
+              name="id"
+              required
+              disabled={pending}
+              type="number"
+              min="1"
+              max="2147483647"
+              placeholder="api_id"
+            />
             <input
               required
+              disabled={pending}
               name="hash"
               pattern="[0-9a-fA-F]{32}"
               type="password"
@@ -57,6 +72,7 @@ export default function AuthModal() {
           <>
             <label>{step[0]}</label>
             <input
+              disabled={pending}
               name="value"
               required
               autoFocus
@@ -71,7 +87,11 @@ export default function AuthModal() {
               : "Подключение к TDLib…"}
           </p>
         )}
-        {(params || step) && <button className="primary">Продолжить</button>}
+        {(params || step) && (
+          <button type="submit" className="primary" disabled={pending}>
+            {pending ? "Ожидаем ответ…" : "Продолжить"}
+          </button>
+        )}
       </form>
       <Accounts />
     </main>

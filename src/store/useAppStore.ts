@@ -1,6 +1,12 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import {
+  sessionOf,
+  sameSession,
+  type Session,
+  type SessionEvent,
+} from "./session";
 export type TD = Record<string, any>;
 export const defaults: TD = {
   pins: [],
@@ -26,6 +32,7 @@ export const defaults: TD = {
 };
 interface State {
   security: TD;
+  switching: number | null;
   timeline: TD[];
   archiveToken: string;
   mediaId: number;
@@ -47,6 +54,7 @@ interface State {
   target?: number;
   calls: TD[];
   auth: string;
+  authPending: string | null;
   error: string;
   settings: TD;
   chats: TD;
@@ -65,6 +73,7 @@ interface State {
 }
 export const useAppStore = create<State>(() => ({
   security: { locked: true, slot: 1 },
+  switching: null,
   timeline: [],
   archiveToken: "",
   mediaId: 0,
@@ -79,6 +88,7 @@ export const useAppStore = create<State>(() => ({
   network: "",
   calls: [],
   auth: "",
+  authPending: null,
   error: "",
   settings: defaults,
   chats: {},
@@ -107,7 +117,59 @@ function finish(token: string, failed: boolean) {
   outgoing.delete(token);
   if (failed) restore(d.id, d.text);
 }
-export const td = (type: string, data: TD = {}) => {
+const currentSession = () => sessionOf(get().security);
+// The native switch either fails without changing the session, or commits
+// and restarts the process. While awaiting that decision, hide the old UI
+// and defer delivery. Nothing from the old session is replayed on success.
+let deferred: (() => void)[] | null = null;
+function deliver(source: Session | null, apply: () => void) {
+  if (!sameSession(source, currentSession())) return;
+  if (get().switching !== null) {
+    deferred?.push(apply);
+    return;
+  }
+  apply();
+}
+export async function switchAccount(slot: number) {
+  const session = currentSession();
+  if (
+    !session ||
+    slot === session.slot ||
+    ![1, 2, 3].includes(slot) ||
+    get().security.locked ||
+    get().switching !== null
+  )
+    return;
+  deferred = [];
+  set({ switching: slot, error: "" });
+  try {
+    await invoke("request", { session, q: { "@type": "switch", slot } });
+  } catch (e) {
+    const queued = deferred;
+    deferred = null;
+    set({ switching: null });
+    if (sameSession(session, currentSession())) {
+      for (const apply of queued || []) deliver(session, apply);
+      set({ error: String(e) });
+    }
+    return;
+  }
+  deferred = null;
+  outgoing.clear();
+  positions.clear();
+  pendingPages.clear();
+  // Retire local drafts, auth attempts, account data and files. Keep the
+  // transition screen visible until the replacement process boots.
+  set({ ...useAppStore.getInitialState(), switching: slot }, true);
+}
+export const td = (
+  type: string,
+  data: TD = {},
+  onError?: (e: unknown) => void,
+) => {
+  if (type === "switch") return switchAccount(data.slot);
+  const session = currentSession();
+  if (!session || get().switching !== null) return Promise.resolve();
   const privacy = get().settings;
   if (
     privacy.ghost &&
@@ -124,11 +186,28 @@ export const td = (type: string, data: TD = {}) => {
     });
     data = { ...data, "@extra": { sent: token } };
   }
-  return invoke("request", { q: { "@type": type, ...data } }).catch((e) => {
-    finish(token, true);
-    set({ error: String(e) });
-  });
+  return invoke("request", { session, q: { "@type": type, ...data } }).catch(
+    (e) =>
+      deliver(session, () => {
+        finish(token, true);
+        if (onError) onError(e);
+        else set({ error: String(e) });
+      }),
+  );
 };
+// IPC acceptance only queues the request. Keep the form pending until TDLib
+// advances the state or rejects this specific attempt, not just until invoke returns.
+export function submitAuth(expected: string, type: string, data: TD) {
+  const s = get();
+  if (s.switching || s.security.locked || s.auth !== expected || s.authPending)
+    return;
+  const token = crypto.randomUUID();
+  set({ authPending: token, error: "" });
+  return td(type, { ...data, "@extra": { auth: token } }, (e) => {
+    if (get().authPending === token)
+      set({ authPending: null, error: String(e) });
+  });
+}
 export function update(key: string, value: any) {
   configure({ [key]: value });
 }
@@ -302,6 +381,14 @@ function event(v: TD) {
       break;
 
     case "error":
+      if (v["@extra"]?.authStep) {
+        const { auth, authStep } = v["@extra"];
+        // Saved-credentials bootstrap errors have no manual request token.
+        if (s.auth === authStep && (auth ?? null) === s.authPending) {
+          set({ authPending: null, error: String(v.message) });
+        }
+        break;
+      }
       if (v["@extra"]?.find) {
         if (v["@extra"].find === s.token)
           set({ searching: false, hits: [], error: v.message });
@@ -315,7 +402,8 @@ function event(v: TD) {
         "authorizationState",
         "",
       );
-      set({ auth, error: "" });
+      if (s.auth === auth) break;
+      set({ auth, authPending: null, error: "" });
       if (auth === "Ready") {
         load();
         td("loadActiveStories", {
@@ -473,25 +561,34 @@ function event(v: TD) {
   }
 }
 let started = false;
-async function start() {
+async function start(session: Session) {
   if (started) return;
   started = true;
   try {
-    const settings = await invoke<TD>("start");
-    set({ settings: { ...defaults, ...settings } });
+    const settings = await invoke<TD>("start", { session });
+    deliver(session, () => set({ settings: { ...defaults, ...settings } }));
   } catch (e) {
     started = false;
     throw e;
   }
 }
 export async function protect(op: string, pin = "", newPin = "", minutes = 5) {
+  const before = currentSession();
+  if (get().switching !== null) return false;
   try {
     const security = await invoke<TD>("security", { op, pin, newPin, minutes });
+    const session = sessionOf(security);
+    if (get().switching !== null || (before && !sameSession(before, session)))
+      return false;
     set({ security, error: "" });
-    if (!security.locked) await start();
+    if (!security.locked && session) await start(session);
     return true;
   } catch (e) {
-    set({ error: String(e) });
+    if (
+      get().switching === null &&
+      (!before || sameSession(before, currentSession()))
+    )
+      set({ error: String(e) });
     return false;
   }
 }
@@ -515,14 +612,22 @@ export async function boot() {
         pin: "",
         newPin: "",
         minutes: 0,
-      }).catch(() => set({ security: { ...s, locked: true } }));
+      }).catch(() =>
+        deliver(sessionOf(s), () =>
+          set({ security: { ...get().security, locked: true } }),
+        ),
+      );
     }
   };
   for (const event of ["pointerdown", "pointermove", "keydown", "wheel"])
     window.addEventListener(event, activity, { passive: true });
 
-  await listen<string>("failure", (e) => set({ error: e.payload }));
-  await listen<TD>("td", (e) => event(e.payload));
+  await listen<SessionEvent<string>>("failure", ({ payload: e }) =>
+    deliver(sessionOf(e?.session), () => set({ error: e.payload })),
+  );
+  await listen<SessionEvent<TD>>("td", ({ payload: e }) =>
+    deliver(sessionOf(e?.session), () => event(e.payload)),
+  );
   const network = () =>
     td("setNetworkType", {
       type: {
@@ -534,13 +639,19 @@ export async function boot() {
   await protect("state");
 }
 export async function transfer(op: string, data: unknown = null) {
+  const session = currentSession();
+  if (!session || get().switching !== null) return;
   try {
     const result = await invoke<TD | null>("transfer", { op, data });
-    if (result && op === "import") configure(result);
-    if (result)
-      set({ error: op === "import" ? "Настройки применены" : "Файл сохранён" });
+    deliver(session, () => {
+      if (result && op === "import") configure(result);
+      if (result)
+        set({
+          error: op === "import" ? "Настройки применены" : "Файл сохранён",
+        });
+    });
   } catch (e) {
-    set({ error: String(e) });
+    deliver(session, () => set({ error: String(e) }));
   }
 }
 const pendingPages = new Map<string, (v: TD) => void>();
@@ -561,12 +672,17 @@ export function transcript(m: TD, users: TD) {
 }
 export async function exportChat(format: string) {
   const chat_id = get().current;
-  if (!chat_id || get().busy) return;
+  const session = currentSession();
+  const active = () =>
+    sameSession(session, currentSession()) &&
+    get().switching === null &&
+    !get().security.locked;
+  if (!active() || !chat_id || get().busy) return;
   set({ busy: true });
   try {
     const rows: TD[] = [];
     let cursor = 0;
-    while (!get().security.locked) {
+    while (active()) {
       const exportId = crypto.randomUUID();
       const page = await new Promise<TD>((resolve, reject) => {
         const timeout = setTimeout(() => {
@@ -585,12 +701,13 @@ export async function exportChat(format: string) {
           "@extra": { exportId },
         });
       });
+      if (!active()) return;
       if (!page.messages) throw Error(page.message || "Ошибка экспорта");
       const next = page.messages
         .filter((m: TD) => m.chat_id === chat_id && (!cursor || m.id < cursor))
         .sort((a: TD, b: TD) => b.id - a.id);
       if (!next.length) {
-        if (!get().security.locked) await transfer(format, rows.reverse());
+        await transfer(format, rows.reverse());
         break;
       }
       cursor = next.at(-1).id;
@@ -599,8 +716,8 @@ export async function exportChat(format: string) {
           rows.push(transcript(m, get().users));
     }
   } catch (e) {
-    set({ error: String(e) });
+    deliver(session, () => set({ error: String(e) }));
   } finally {
-    set({ busy: false });
+    deliver(session, () => set({ busy: false }));
   }
 }

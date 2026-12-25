@@ -224,6 +224,7 @@ function Desktop() {
 }
 function App() {
   const locked = useApp((s) => s.security.locked);
+  const switching = useApp((s) => s.switching);
   const s = useApp((x) => x.settings),
     auth = useApp((x) => x.auth),
     error = useApp((x) => x.error);
@@ -270,8 +271,19 @@ function App() {
           <X />
         </button>
       </div>
-      {locked ? <Locked /> : auth === "Ready" ? <Desktop /> : <AuthModal />}
-      {error &&
+      {switching !== null ? (
+        <main className="center" role="status">
+          Переключение на аккаунт {switching}…
+        </main>
+      ) : locked ? (
+        <Locked />
+      ) : auth === "Ready" ? (
+        <Desktop />
+      ) : (
+        <AuthModal />
+      )}
+      {switching === null &&
+        error &&
         (!locked ||
           error.includes("PIN") ||
           error.includes("попыток") ||

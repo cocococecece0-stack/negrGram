@@ -1,4 +1,6 @@
+mod auth_flow;
 use super::{models::*, storage};
+use auth_flow::{AuthFlow, Step};
 use serde_json::json;
 use std::{
     ffi::{c_char, CStr, CString},
@@ -6,7 +8,7 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 pub fn td_send_middleware(q: &Json, s: &Json, reply: bool) -> bool {
     if !flag(s, "ghost") {
         return true;
@@ -20,11 +22,58 @@ pub fn td_send_middleware(q: &Json, s: &Json, reply: bool) -> bool {
         _ => true,
     }
 }
+// Both optional private-build values and saved values go through exactly the
+// same validation and coordinator as manual input. Never log the values.
+fn valid_parameters(q: &Json) -> bool {
+    q["id"]
+        .as_i64()
+        .is_some_and(|n| (1..=i32::MAX as i64).contains(&n))
+        && q["hash"]
+            .as_str()
+            .is_some_and(|h| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+fn build_parameters() -> Option<Json> {
+    let id = option_env!("NEGRGRAM_TDLIB_API_ID")?.parse::<i32>().ok()?;
+    let hash = option_env!("NEGRGRAM_TDLIB_API_HASH")?;
+    let q = json!({"id":id,"hash":hash});
+    valid_parameters(&q).then_some(q)
+}
+fn auth_request(
+    step: Step,
+    serial: u64,
+    mut input: Json,
+    root: &std::path::Path,
+) -> Result<Json, Json> {
+    let mut extra = json!({"authRequest":serial, "authStep":step.label()});
+    if let Some(tag) = input["@extra"]["auth"].as_str() {
+        extra["auth"] = json!(tag);
+    }
+    if step == Step::Parameters {
+        if !valid_parameters(&input) {
+            return Err(
+                json!({"@type":"error","code":400,"message":"Проверьте api_id и api_hash","@extra":extra}),
+            );
+        }
+        input = json!({
+            "@type":"setTdlibParameters",
+            "database_directory":root.join("db"),
+            "files_directory":root.join("media"),
+            "use_message_database":true,
+            "use_chat_info_database":true,
+            "api_id":input["id"], "api_hash":input["hash"],
+            "system_language_code":"ru","device_model":"Desktop",
+            "application_version":env!("CARGO_PKG_VERSION")
+        });
+    }
+    input["@extra"] = extra;
+    Ok(input)
+}
 pub fn run(
     app: &AppHandle,
     root: PathBuf,
     rx: mpsc::Receiver<Json>,
     mut s: Json,
+    session: crate::session::Session,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let lib = unsafe { libloading::Library::new(app.path().resource_dir()?.join("tdjson.bin"))? };
     // Native thread-local destructors can run after td_json_client_destroy.
@@ -53,9 +102,10 @@ pub fn run(
     let handle = app.clone();
     let dir = root.clone();
     let opts = s.clone();
+    let storage_session = session.clone();
     let worker = std::thread::spawn(move || {
-        if let Err(e) = storage::worker(&handle, dir, events, opts) {
-            let _ = handle.emit("failure", e.to_string());
+        if let Err(e) = storage::worker(&handle, dir, events, opts, storage_session.clone()) {
+            let _ = storage_session.failure(&handle, e);
         }
     });
     let online = |s: &Json| json!({"@type":"setOption","name":"online","value":{"@type":"optionValueBoolean","value":!(flag(s,"ghost")&&flag(s,"freeze"))}});
@@ -69,13 +119,26 @@ pub fn run(
     let mut ready = false;
     let mut credentials = None;
     let api = keyring::Entry::new("app.negrgram.desktop", "telegram-app");
+    let mut closing = false;
     let mut reuse = true;
+    let mut auth = AuthFlow::default();
     let mut pending = std::collections::HashMap::new();
     push(json!({"@type":"getAuthorizationState"}), &s, false);
     loop {
         for q in rx.try_iter().take(100) {
+            if kind(&q) != "close" && !session.is_current(app) {
+                continue;
+            }
+            if let Some(step) = Step::from_command(kind(&q)) {
+                auth.offer(step, q);
+                continue;
+            }
             match kind(&q) {
-                "close" => push(q, &s, false),
+                "close" => {
+                    closing = true;
+                    auth.observe(None);
+                    push(q, &s, false);
+                }
                 "viewMessages" if !td_send_middleware(&q, &s, false) => {
                     pending.insert(id(&q["chat_id"]), q);
                 }
@@ -97,7 +160,7 @@ pub fn run(
                         || !data.starts_with(b"OggS")
                         || !data.windows(8).take(128).any(|b| b == b"OpusHead")
                     {
-                        app.emit("failure", "Некорректный формат Opus")?;
+                        session.failure(app, "Некорректный формат Opus")?;
                         continue;
                     }
                     let mut file = tempfile::Builder::new().suffix(".ogg").tempfile_in(&root)?;
@@ -114,7 +177,12 @@ pub fn run(
                 "attach" => {
                     use tauri_plugin_dialog::DialogExt;
                     let addr = app.state::<Client>().0.clone();
+                    let handle = app.clone();
+                    let picker_session = session.clone();
                     app.dialog().file().pick_file(move |path| {
+                        let gate = handle.state::<super::security::Guard>();
+                        let g = gate.lock().unwrap();
+                        if !g.accepts(&picker_session) || g.check().is_err() { return; }
                         let Some(p) = path.and_then(|p|p.into_path().ok()) else {return};
                         let file=json!({"@type":"inputFileLocal","path":p});
                         let content=if flag(&q,"photo"){
@@ -125,50 +193,33 @@ pub fn run(
                         let _=addr.send(json!({"@type":"sendMessage","chat_id":q["chat_id"],"input_message_content":content}));
                     });
                 }
-                "params" => {
-                    if !q["id"]
-                        .as_i64()
-                        .is_some_and(|x| x > 0 && x <= i32::MAX as i64)
-                        || !q["hash"].as_str().is_some_and(|x| {
-                            x.len() == 32 && x.bytes().all(|b| b.is_ascii_hexdigit())
-                        })
-                    {
-                        app.emit("failure", "Проверьте api_id и api_hash")?;
-                        continue;
-                    }
-                    credentials = Some(json!({"id":q["id"],"hash":q["hash"]}));
-                    push(
-                        json!({"@type":"setTdlibParameters","@extra":"parameters","database_directory":root.join("db"),"files_directory":root.join("media"),"use_message_database":true,"use_chat_info_database":true,"api_id":q["id"],"api_hash":q["hash"],"system_language_code":"ru","device_model":"Desktop","application_version":env!("CARGO_PKG_VERSION")}),
-                        &s,
-                        false,
-                    );
+                "sendMessage" | "getChats" | "getMe" | "loadChats" | "getChatHistory"
+                | "getMessage" | "getChat" | "searchChatMessages" | "searchMessages"
+                | "searchChats" | "createPrivateChat" | "viewMessages" | "sendChatAction"
+                | "openMessageContent" | "loadActiveStories" | "getStory" | "closeStory"
+                | "setNetworkType" | "openStory" | "downloadFile" | "getChatFolder" | "getUser" => {
+                    push(q, &s, false)
                 }
-                "sendMessage"
-                | "setAuthenticationPhoneNumber"
-                | "checkAuthenticationCode"
-                | "checkAuthenticationPassword"
-                | "getChats"
-                | "getMe"
-                | "loadChats"
-                | "getChatHistory"
-                | "getMessage"
-                | "getChat"
-                | "searchChatMessages"
-                | "searchMessages"
-                | "searchChats"
-                | "createPrivateChat"
-                | "viewMessages"
-                | "sendChatAction"
-                | "openMessageContent"
-                | "loadActiveStories"
-                | "getStory"
-                | "closeStory"
-                | "setNetworkType"
-                | "openStory"
-                | "downloadFile"
-                | "getChatFolder"
-                | "getUser" => push(q, &s, false),
                 _ => (),
+            }
+        }
+        if let Some((step, serial, input)) = auth.next() {
+            // Linearize the actual native send against a concurrent profile switch.
+            let gate = app.state::<super::security::Guard>();
+            let g = gate.lock().unwrap();
+            if !closing && g.accepts(&session) {
+                match auth_request(step, serial, input, &root) {
+                    Ok(q) => {
+                        if step == Step::Parameters {
+                            credentials = Some(json!({"id":q["api_id"], "hash":q["api_hash"]}));
+                        }
+                        push(q, &s, false);
+                    }
+                    Err(error) => {
+                        auth.finish(serial, true);
+                        tx.send(error)?;
+                    }
+                }
             }
         }
         let raw = unsafe { recv(client, Duration::from_millis(20).as_secs_f64()) };
@@ -176,6 +227,16 @@ pub fn run(
             continue;
         }
         let mut v: Json = serde_json::from_slice(unsafe { CStr::from_ptr(raw) }.to_bytes())?;
+        if !session.is_current(app) {
+            // Keep polling only for the native close acknowledgement. No
+            // callbacks, credential writes or notifications for a retired slot.
+            if kind(&v) == "updateAuthorizationState"
+                && kind(&v["authorization_state"]) == "authorizationStateClosed"
+            {
+                break;
+            }
+            continue;
+        }
         if let Some(n) = v["@extra"]["voice"].as_i64() {
             if let Some(file) = voices.remove(&-n) {
                 if kind(&v) == "message" {
@@ -190,9 +251,18 @@ pub fn run(
             voices.remove(&id(&v["old_message_id"]));
         }
         match kind(&v) {
-            "error" if v["@extra"] == "parameters" && !ready => {
-                tx.send(json!({"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitTdlibParameters"}}))?;
-                credentials = None;
+            "ok" | "error" if v["@extra"]["authRequest"].as_u64().is_some() => {
+                let failed = kind(&v) == "error";
+                let serial = v["@extra"]["authRequest"].as_u64().unwrap();
+                if !auth.finish(serial, failed) || !failed {
+                    continue;
+                }
+                if v["@extra"]["authStep"] == Step::Parameters.label() {
+                    credentials = None;
+                    // The initial form was hidden during automatic setup.
+                    // This is still the actual current step, not a rollback.
+                    tx.send(json!({"@type":"updateAuthorizationState","authorization_state":{"@type":"authorizationStateWaitTdlibParameters"}}))?;
+                }
             }
             "updateNotificationGroup" => {
                 if notify(&v)
@@ -212,22 +282,34 @@ pub fn run(
             }
             "updateAuthorizationState" => {
                 let state = kind(&v["authorization_state"]);
-                if state == "authorizationStateWaitTdlibParameters" && reuse {
-                    reuse = false;
-                    if let Some(mut params) = api
-                        .as_ref()
-                        .ok()
-                        .and_then(|entry| entry.get_password().ok())
-                        .and_then(|x| serde_json::from_str::<Json>(&x).ok())
-                        .filter(|x| x.is_object())
-                    {
-                        params["@type"] = json!("params");
-                        let _ = app.state::<Client>().0.send(params);
+                let step = Step::from_state(state);
+                auth.observe(step);
+                if step == Some(Step::Parameters) {
+                    if reuse {
+                        reuse = false;
+                        let saved = api
+                            .as_ref()
+                            .ok()
+                            .and_then(|entry| entry.get_password().ok())
+                            .and_then(|x| serde_json::from_str::<Json>(&x).ok())
+                            .filter(valid_parameters);
+                        if let Some(params) = saved.or_else(build_parameters) {
+                            auth.offer(Step::Parameters, params);
+                        }
+                    }
+                    if auth.occupied() {
                         continue;
                     }
                 }
                 ready = state == "authorizationStateReady";
                 if ready {
+                    // The application credential entry is shared by profiles. A
+                    // retiring client must not overwrite it after a switch.
+                    let gate = app.state::<super::security::Guard>();
+                    let g = gate.lock().unwrap();
+                    if !g.accepts(&session) {
+                        continue;
+                    }
                     if let (Some(params), Ok(entry)) = (credentials.take(), &api) {
                         let _ = entry.set_password(&params.to_string());
                     }
@@ -299,6 +381,32 @@ pub fn run(
     app.exit(0);
     Ok(())
 }
+#[test]
+fn auth_request_tags_validation_and_never_echoes_credentials_in_errors() {
+    let root = std::path::Path::new("test-profile");
+    let invalid = json!({"id":0, "hash":"not-an-app-hash", "@extra":{"auth":"attempt"}});
+    let error = auth_request(Step::Parameters, 9, invalid, root).unwrap_err();
+    assert_eq!(
+        error["@extra"],
+        json!({"authRequest":9,"authStep":"WaitTdlibParameters","auth":"attempt"})
+    );
+    assert!(!error.to_string().contains("not-an-app-hash"));
+    let valid = json!({"id":1, "hash":"0".repeat(32)});
+    let query = auth_request(Step::Parameters, 10, valid, root).unwrap();
+    assert_eq!(kind(&query), "setTdlibParameters");
+    assert_eq!(
+        query["@extra"],
+        json!({"authRequest":10,"authStep":"WaitTdlibParameters"})
+    );
+    assert_eq!(query["database_directory"], json!(root.join("db")));
+    let query = auth_request(Step::Phone, 11, json!({"@type":"setAuthenticationPhoneNumber","phone_number":"test","@extra":{"auth":"another"}}), root).unwrap();
+    assert_eq!(
+        query["@extra"],
+        json!({"authRequest":11,"authStep":"WaitPhoneNumber","auth":"another"})
+    );
+    assert_eq!(query["phone_number"], "test");
+}
+
 #[test]
 fn privacy() {
     let s = json!({"ghost":true,"unread":true,"onReply":true,"silent":true,"stories":true,"typing":true,"freeze":true});

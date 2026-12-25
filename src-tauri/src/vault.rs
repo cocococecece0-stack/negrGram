@@ -143,7 +143,7 @@ pub async fn archived_media(
         let guard = app.state::<super::security::Guard>();
         let g = guard.lock().unwrap();
         g.check()?;
-        (g.root.join("archive.sqlite"), g.slot)
+        (g.root.join("archive.sqlite"), g.session.slot)
     };
     tauri::async_runtime::spawn_blocking(move || -> ResultBytes {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)

@@ -1,3 +1,4 @@
+use crate::session::Session;
 use argon2::{
     password_hash::{rand_core::OsRng, SaltString},
     Argon2, PasswordHash, PasswordHasher, PasswordVerifier,
@@ -30,7 +31,7 @@ pub fn atomic(path: &Path, data: &[u8]) -> R<()> {
 }
 pub struct Gate {
     pub root: PathBuf,
-    pub slot: u8,
+    pub session: Session,
     base: PathBuf,
     hash: String,
     minutes: u64,
@@ -63,7 +64,7 @@ impl Gate {
         }
         Ok(Self {
             root,
-            slot,
+            session: Session::new(slot)?,
             base,
             locked: !hash.is_empty(),
             hash,
@@ -146,15 +147,21 @@ impl Gate {
             _ => return Err("Неизвестная операция".into()),
         }
         Ok(
-            json!({"locked":self.check().is_err(),"minutes":self.minutes,"enabled":!self.hash.is_empty(),"slot":self.slot}),
+            json!({"locked":self.check().is_err(),"minutes":self.minutes,"enabled":!self.hash.is_empty(),"slot":self.session.slot,"generation":self.session.generation}),
         )
     }
-    pub fn switch(&mut self, n: u8) -> R<()> {
+    pub fn accepts(&self, session: &Session) -> bool {
+        !self.switching && &self.session == session
+    }
+    pub fn switch(&mut self, n: u8) -> R<bool> {
         self.check()?;
+        if self.session.slot == n {
+            return Ok(false);
+        }
         profile(&self.base, n)?;
         atomic(&self.base.join("active"), n.to_string().as_bytes())?;
         self.switching = true;
-        Ok(())
+        Ok(true)
     }
 }
 #[tauri::command]
@@ -207,4 +214,28 @@ fn pin_lifecycle() {
     g.action("unlock", "184609", "", 0).unwrap();
     g.action("change", "184609", "", 0).unwrap();
     Gate::new(dir.path().into()).unwrap().check().unwrap();
+}
+
+#[test]
+fn switches_one_slot_at_a_time_even_when_returning_to_the_same_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = || Gate::new(dir.path().into()).unwrap();
+    let mut g = gate();
+    let first = g.session.clone();
+    assert!(g.accepts(&first));
+    assert!(!g.switch(1).unwrap());
+    assert!(g.switch(0).is_err());
+    assert!(g.switch(2).unwrap());
+    assert!(g.switch(3).is_err()); // a second click cannot overwrite "active"
+    assert!(!g.accepts(&first));
+    for (current, next) in [(2, 3), (3, 1)] {
+        let mut g = gate();
+        assert_eq!(g.session.slot, current);
+        assert_eq!(g.root, profile(dir.path(), current).unwrap());
+        assert!(!g.accepts(&first));
+        assert!(g.switch(next).unwrap());
+    }
+    let g = gate();
+    assert_eq!(g.session.slot, first.slot);
+    assert!(!g.accepts(&first)); // ABA: same profile, different TDLib client
 }
