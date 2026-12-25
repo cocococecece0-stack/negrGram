@@ -139,8 +139,33 @@ mod tests {
         assert_ne!(current(b, 2).unwrap(), old);
         assert!(!current(b, 2).unwrap().join("archive.sqlite").exists());
         assert_eq!(std::fs::read(old.join("archive.sqlite")).unwrap(), b"old");
-        assert_eq!(current(b, 3).unwrap(), profile(b, 3).unwrap());
+        // The account resolver deliberately canonicalizes its root. Temporary
+        // directories can be aliases on macOS (/var -> /private/var) and use
+        // short names or verbatim prefixes on Windows.
+        assert_eq!(
+            current(b, 3).unwrap(),
+            profile(b, 3).unwrap().canonicalize().unwrap()
+        );
     }
+    #[cfg(unix)]
+    #[test]
+    fn canonical_base_alias_is_accepted_but_linked_account_directory_is_rejected() {
+        use std::os::unix::fs::symlink;
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("real");
+        let alias = d.path().join("alias");
+        let other = d.path().join("other");
+        std::fs::create_dir_all(real.join("account-2")).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        symlink(&real, &alias).unwrap();
+        assert_eq!(
+            current(&alias, 2).unwrap(),
+            real.join("account-2").canonicalize().unwrap()
+        );
+        symlink(&other, real.join("account-3")).unwrap();
+        assert!(current(&alias, 3).is_err());
+    }
+
     #[test]
     fn interrupted_logout_never_reuses_the_previous_archive_or_claims_remote_revocation() {
         let d = tempfile::tempdir().unwrap();

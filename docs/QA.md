@@ -58,3 +58,19 @@ A screenshot from the Playwright suite is not a substitute.
   Linux *window* check was not observed here. Windows/macOS installation,
   real Telegram authorization and real notification delivery were not tested
   here. Consult CI for the corresponding build artifacts and platform runs.
+
+### Cross-platform CI #14
+
+The UI job and Ubuntu job passed, including release-mode Cargo tests, a
+real Tauri/WebKitGTK credential-screen launch on a fresh virtual Linux
+display, and creation of AppImage, DEB and RPM artifacts. The native run
+did not enter application credentials or log into an account.
+
+Windows and both macOS jobs each reported 43/45 Rust unit tests passed.
+The same two test assertions compared the intentionally canonicalized
+profile root to an uncanonicalized temporary-directory alias (/var versus
+/private/var on macOS, short and verbatim paths on Windows). The tests now
+canonicalize their expected paths before comparing the exact profile
+identity; a Unix alias/symlink rejection regression case was added. No
+production path checks or authorization protections were weakened.
+The updated preview workflow must pass on all platforms before publication.
