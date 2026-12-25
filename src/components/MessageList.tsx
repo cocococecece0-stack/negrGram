@@ -83,7 +83,20 @@ export default function MessageList() {
     last = useRef(0),
     typing = useRef(0),
     bottom = useRef(true);
+  // Restore the caret as part of the same commit that displays the emoji.
+  // Never defer focus/selection to a later frame: the user may already have
+  // typed, started a new selection, or moved focus to another control.
+  const emojiCaret = useRef<{ value: string; index: number } | null>(null);
   useDisplayedRead(ref, chat_id, messages);
+  useLayoutEffect(() => {
+    const caret = emojiCaret.current;
+    const el = input.current;
+    emojiCaret.current = null;
+    if (caret && el?.value === caret.value) {
+      el.focus();
+      el.setSelectionRange(caret.index, caret.index);
+    }
+  }, [text, emojiOpen]);
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;
@@ -170,6 +183,7 @@ export default function MessageList() {
       end = el.selectionEnd;
     const value = el.value.slice(0, start) + emoji + el.value.slice(end);
     if (value.length > 4096) return;
+    emojiCaret.current = { value, index: start + emoji.length };
     if (state.editing)
       set({
         editing: {
@@ -184,13 +198,6 @@ export default function MessageList() {
       });
     else draft(chat_id, value);
     toggleEmoji(false);
-    requestAnimationFrame(() => {
-      input.current?.focus();
-      input.current?.setSelectionRange(
-        start + emoji.length,
-        start + emoji.length,
-      );
-    });
   }
   function submit() {
     if (

@@ -104,7 +104,19 @@ module.exports = async (context) => {
     await page.getByTitle("Эмодзи").click();
     await page.getByRole("button", { name: "👍", exact: true }).click();
     assert.equal(await input.inputValue(), "Тест👍");
-    await input.fill("Сохранённый черновик");
+    // Emoji focus/caret restoration must not overwrite subsequent selection.
+    assert.equal(
+      await input.evaluate(
+        (el) =>
+          el === document.activeElement &&
+          el.selectionStart === "Тест👍".length &&
+          el.selectionEnd === el.selectionStart,
+      ),
+      true,
+    );
+    await input.selectText();
+    await page.keyboard.insertText("Сохранённый черновик");
+    assert.equal(await input.inputValue(), "Сохранённый черновик");
     await page.getByTitle("Ответить").first().click();
     await page.getByText("Ответ на сообщение", { exact: true }).waitFor();
     await page.getByTitle("Отменить ответ").click();

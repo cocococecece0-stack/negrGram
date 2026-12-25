@@ -152,9 +152,16 @@ module.exports = async (context) => {
     await msg.getByTitle("Действия с сообщением").click();
     await page.getByRole("button", { name: "Цитировать фрагмент" }).click();
     const source = page.locator("#quote-source");
-    await source.focus();
-    await source.press("Home");
-    await source.press("Shift+End");
+    // Select the exact original text through the browser rather than
+    // depending on Home/End behavior in a read-only control across platforms.
+    assert.equal(await source.inputValue(), "День 🦊 тайна");
+    await source.selectText();
+    assert.equal(
+      await source.evaluate((el) =>
+        el.value.slice(el.selectionStart, el.selectionEnd),
+      ),
+      "День 🦊 тайна",
+    );
     await page.getByRole("button", { name: "Ответить с цитатой" }).click();
     const input = page.locator(".composer textarea");
     await input.fill("Ответ");

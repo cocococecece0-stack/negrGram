@@ -28,6 +28,8 @@ const { chromium } = require("playwright");
       process.exitCode = 1;
     });
     await require("./tdlib-fixture.cjs")(context);
+    if (process.env.UI_SUITE === "layout")
+      return await require("./layout-ui.cjs")(context);
     if (process.env.UI_SUITE === "proxy")
       return await require("./proxy-ui.cjs")(context);
     if (process.env.UI_SUITE === "visual")
