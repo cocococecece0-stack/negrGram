@@ -1,8 +1,20 @@
 import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
-import { memo, useEffect, useRef } from "react";
-import { useMedia } from "../store/media";
+import { memo, useEffect, useRef, useState } from "react";
+import { useAvatar } from "../store/media";
+import { avatarFile, avatarInitials } from "../store/mediaFiles";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Search, Send, Pin, X } from "lucide-react";
+import {
+  Search,
+  Send,
+  Pin,
+  X,
+  Check,
+  CheckCheck,
+  Clock,
+  AlertCircle,
+  BadgeCheck,
+  BellOff,
+} from "lucide-react";
 import {
   useAppStore as useApp,
   TD,
@@ -13,16 +25,40 @@ import {
   load,
   body,
 } from "../store/useAppStore";
+import {
+  inFolder,
+  unreadChats,
+  sameDay,
+  groupKey,
+  isVerified,
+  isOnline,
+  muted,
+} from "./chatPresentation";
 import { CustomizeButton } from "./InterfaceCustomizer";
 export const time = (t: number) =>
   new Date(t * 1000).toLocaleTimeString("ru", {
     hour: "2-digit",
     minute: "2-digit",
   });
-export function Avatar({ chat: c }: { chat: TD }) {
-  const has = useApp((s) => !!s.stories[c.id]?.length);
+export function Avatar({
+  chat: c,
+  interactive = true,
+}: {
+  chat: TD;
+  interactive?: boolean;
+}) {
+  const has = useApp((s) => interactive && !!s.stories[c.id]?.length);
   const hue = Math.abs(c.id % 360);
-  const url = useMedia(c.photo?.small);
+  const file = useApp((s) => {
+    const own = avatarFile(c.photo, s.files);
+    if (own) return own;
+    if (c.type?.["@type"] !== "chatTypePrivate") return undefined;
+    return avatarFile(
+      s.userDetails?.[c.type.user_id ?? c.id]?.profile_photo,
+      s.files,
+    );
+  });
+  const { url, onError } = useAvatar(file);
   return (
     <span
       className={"avatar " + (has ? "ringStory" : "")}
@@ -42,40 +78,114 @@ export function Avatar({ chat: c }: { chat: TD }) {
           " 52% 43%))",
       }}
     >
-      {url ? <img src={url} /> : c.title?.slice(0, 1)}
+      {url ? (
+        <img key={url} src={url} alt="" onError={onError} />
+      ) : (
+        avatarInitials(c.title)
+      )}
     </span>
   );
 }
-const Row = memo(function Row({ c }: { c: TD }) {
+function previewTime(date: number) {
+  if (sameDay(date, Date.now() / 1000)) return time(date);
+  return new Date(date * 1000).toLocaleDateString("ru", {
+    day: "numeric",
+    month: "short",
+  });
+}
+const Row = memo(function Row({ c, now }: { c: TD; now: number }) {
   const pinned = useApp((s) => s.settings.pins.includes(c.id)),
     draft = useApp((s) => s.drafts[c.id]);
   const active = useApp((s) => s.current === c.id),
     action = useApp((s) => s.action[c.id]);
+  const user = useApp((s) => s.userDetails[c.type?.user_id]),
+    group = useApp((s) => s.groupDetails[groupKey(c)]),
+    mutedChat = useApp((s) => muted(c, s.notificationScopes)),
+    sender = useApp(
+      (s) =>
+        s.users[c.last_message?.sender_id?.user_id] ||
+        s.chats[c.last_message?.sender_id?.chat_id]?.title,
+    );
+  const groupChat =
+    ["chatTypeBasicGroup", "chatTypeSupergroup"].includes(c.type?.["@type"]) &&
+    !c.type?.is_channel;
+  const outgoing = c.last_message?.is_outgoing;
+
   return (
     <button
       className={"row " + (active ? "active" : "")}
       onClick={() => select(c.id)}
+      aria-current={active ? "true" : undefined}
     >
-      <Avatar chat={c} />
-      <div className="flex-1 min-w-0">
-        <b className="block truncate">{c.title}</b>
+      <span className="row-avatar">
+        <Avatar chat={c} />
+        {isOnline(user, now) && <span className="online-dot" title="В сети" />}
+      </span>
+      <div className="row-main flex-1 min-w-0">
+        <div className="row-title">
+          <b className="truncate">{c.title}</b>
+          {isVerified(user || group) && (
+            <BadgeCheck
+              size={15}
+              className="verified"
+              aria-label="Подтверждённый аккаунт"
+            />
+          )}
+          {mutedChat && (
+            <BellOff
+              size={13}
+              className="muted-icon"
+              aria-label="Без уведомлений"
+            />
+          )}
+        </div>
         <p className="truncate">
           {draft && !active ? (
             <>
-              <span className="draft">Черновик · </span>
+              <span className="draft">Черновик: </span>
               {draft}
             </>
           ) : (
-            action || (c.last_message ? body(c.last_message.content) : "")
+            action ||
+            (c.last_message ? (
+              <>
+                {outgoing ? (
+                  <span className="sender-prefix">Вы: </span>
+                ) : groupChat && sender ? (
+                  <span className="sender-prefix">{sender}: </span>
+                ) : null}
+                {body(c.last_message.content)}
+              </>
+            ) : (
+              ""
+            ))
           )}
         </p>
       </div>
-      <div>
+      <div className="row-meta">
         <small>
+          {c.last_message?.is_outgoing &&
+            (c.last_message.sending_state?.["@type"] ===
+            "messageSendingStateFailed" ? (
+              <AlertCircle size={13} aria-label="Ошибка отправки" />
+            ) : c.last_message.sending_state ? (
+              <Clock size={13} aria-label="Отправляется" />
+            ) : c.last_read_outbox_message_id >= c.last_message.id ? (
+              <CheckCheck size={15} aria-label="Сообщение прочитано" />
+            ) : (
+              <Check size={14} aria-label="Сообщение отправлено" />
+            ))}
           {pinned && <Pin size={12} />}
-          {c.last_message && time(c.last_message.date)}
+          {c.last_message && previewTime(c.last_message.date)}
         </small>
-        {c.unread_count > 0 && <em>{c.unread_count}</em>}
+        {c.unread_count > 0 && (
+          <em
+            className={mutedChat ? "muted-badge" : ""}
+            aria-label={c.unread_count + " непрочитанных"}
+          >
+            {c.unread_count > 999 ? "999+" : c.unread_count}
+          </em>
+        )}
       </div>
     </button>
   );
@@ -88,6 +198,11 @@ export default function ChatList() {
     query = useApp((s) => s.query),
     results = useApp((s) => s.results);
   const ref = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
   useEffect(() => {
     const timeout = setTimeout(() => {
       if (query.trim()) {
@@ -101,19 +216,7 @@ export default function ChatList() {
     .filter(
       (c) =>
         c.title?.toLowerCase().includes(query.toLowerCase()) &&
-        (query ||
-          folder === "Все" ||
-          (folder === "Непрочитанные"
-            ? c.unread_count
-            : folder === "Каналы"
-              ? c.type?.is_channel
-              : folder === "Группы"
-                ? ["chatTypeBasicGroup", "chatTypeSupergroup"].includes(
-                    c.type?.["@type"],
-                  ) && !c.type?.is_channel
-                : folders
-                    .find((f) => String(f.id) === folder)
-                    ?.ids?.includes(c.id))),
+        (query || inFolder(c, folder, folders)),
     )
     .sort(
       (a, b) =>
@@ -123,16 +226,21 @@ export default function ChatList() {
   const v = useVirtualizer({
     count: list.length + results.length,
     getScrollElement: () => ref.current,
-    estimateSize: () => 82,
+    estimateSize: () => 68,
+    getItemKey: (i) =>
+      list[i]?.id ?? "result-" + results[i - list.length]?.id + "-" + i,
     overscan: 6,
   });
   useEffect(() => {
     ref.current?.scrollTo(0, 0);
   }, [folder, query, pins]);
   return (
-    <LiquidGlassPanel as="aside">
+    <LiquidGlassPanel as="aside" className="sidebar">
       <h1>
-        <Send className="logo" /> negrGram
+        <span className="brand-icon">
+          <Send size={18} />
+        </span>{" "}
+        <span>negrGram</span>
       </h1>
       <div className="search">
         <Search size={19} />
@@ -161,7 +269,6 @@ export default function ChatList() {
             ?.scrollIntoView({ inline: "nearest", block: "nearest" })
         }
       >
-        <LiquidGlassPanel as="span" className="pill" follow={folder} />
         {[
           "Все",
           "Непрочитанные",
@@ -170,10 +277,12 @@ export default function ChatList() {
           "Каналы",
         ].map((k) => {
           const f = folders.find((x) => String(x.id) === k);
+          const count = unreadChats(Object.values(chats), k, folders);
           return (
             <button
               key={k}
               className={folder === k ? "active" : ""}
+              aria-pressed={folder === k}
               onClick={() => {
                 set({ folder: k });
                 if (f)
@@ -184,6 +293,11 @@ export default function ChatList() {
               }}
             >
               {f?.name?.text?.text || k}
+              {count > 0 && (
+                <span className="folder-count">
+                  {count > 99 ? "99+" : count}
+                </span>
+              )}
             </button>
           );
         })}
@@ -195,7 +309,9 @@ export default function ChatList() {
           const el = e.currentTarget;
           if (el.scrollTop + el.clientHeight >= el.scrollHeight - 5)
             td("loadChats", {
-              chat_list: { "@type": "chatListMain" },
+              chat_list: folders.some((f) => String(f.id) === folder)
+                ? { "@type": "chatListFolder", chat_folder_id: Number(folder) }
+                : { "@type": "chatListMain" },
               limit: 100,
               "@extra": "load",
             });
@@ -221,7 +337,7 @@ export default function ChatList() {
                 style={{ transform: "translateY(" + i.start + "px)" }}
               >
                 {c ? (
-                  <Row c={c} />
+                  <Row c={c} now={now} />
                 ) : (
                   <button
                     className="result"

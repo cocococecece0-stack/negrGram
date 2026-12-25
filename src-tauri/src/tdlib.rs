@@ -6,7 +6,7 @@ use std::{
     ffi::{c_char, CStr, CString},
     path::PathBuf,
     sync::mpsc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
 pub fn td_send_middleware(q: &Json, s: &Json, reply: bool) -> bool {
@@ -123,6 +123,8 @@ pub fn run(
     let mut reuse = true;
     let mut auth = AuthFlow::default();
     let mut pending = std::collections::HashMap::new();
+    let avatars = app.state::<crate::avatars::Registry>();
+    let mut avatar_poll = Instant::now();
     push(json!({"@type":"getAuthorizationState"}), &s, false);
     loop {
         for q in rx.try_iter().take(100) {
@@ -139,6 +141,7 @@ pub fn run(
                     auth.observe(None);
                     push(q, &s, false);
                 }
+                "downloadFile" if avatars.lock().unwrap().manual(&q) => {}
                 "viewMessages" if !td_send_middleware(&q, &s, false) => {
                     pending.insert(id(&q["chat_id"]), q);
                 }
@@ -193,13 +196,12 @@ pub fn run(
                         let _=addr.send(json!({"@type":"sendMessage","chat_id":q["chat_id"],"input_message_content":content}));
                     });
                 }
-                "sendMessage" | "getChats" | "getMe" | "loadChats" | "getChatHistory"
-                | "getMessage" | "getChat" | "searchChatMessages" | "searchMessages"
-                | "searchChats" | "createPrivateChat" | "viewMessages" | "sendChatAction"
-                | "openMessageContent" | "loadActiveStories" | "getStory" | "closeStory"
-                | "setNetworkType" | "openStory" | "downloadFile" | "getChatFolder" | "getUser" => {
-                    push(q, &s, false)
-                }
+                "sendMessage" | "editMessageText" | "getChats" | "getMe" | "loadChats"
+                | "getChatHistory" | "getMessage" | "getChat" | "searchChatMessages"
+                | "searchMessages" | "searchChats" | "createPrivateChat" | "viewMessages"
+                | "sendChatAction" | "openMessageContent" | "loadActiveStories" | "getStory"
+                | "closeStory" | "setNetworkType" | "openStory" | "downloadFile"
+                | "getChatFolder" | "getUser" => push(q, &s, false),
                 _ => (),
             }
         }
@@ -222,6 +224,16 @@ pub fn run(
                 }
             }
         }
+        if ready && !closing && avatar_poll.elapsed() >= Duration::from_millis(250) {
+            avatar_poll = Instant::now();
+            let gate = app.state::<super::security::Guard>();
+            let g = gate.lock().unwrap();
+            if g.accepts(&session) {
+                for q in avatars.lock().unwrap().pending(avatar_poll) {
+                    push(q, &s, false);
+                }
+            }
+        }
         let raw = unsafe { recv(client, Duration::from_millis(20).as_secs_f64()) };
         if raw.is_null() {
             continue;
@@ -236,6 +248,18 @@ pub fn run(
                 break;
             }
             continue;
+        }
+        {
+            let mut files = avatars.lock().unwrap();
+            // Correlated background download failures should not dismiss a
+            // chat or interrupt login. The scheduler retries with a backoff.
+            if kind(&v) == "error" {
+                if let Some(file_id) = v["@extra"]["avatarDownload"].as_i64() {
+                    files.failed(file_id, Instant::now());
+                    continue;
+                }
+            }
+            files.observe(&v, Instant::now());
         }
         if let Some(n) = v["@extra"]["voice"].as_i64() {
             if let Some(file) = voices.remove(&-n) {
@@ -331,7 +355,7 @@ pub fn run(
                 let c = &mut v["chat"];
                 c["positions"] = json!([]);
             }
-            "updateChatPosition" | "updateOption" | "updateUserStatus" => continue,
+            "updateChatPosition" | "updateOption" => continue,
             _ => (),
         }
         if kind(&v).starts_with("update")
@@ -356,6 +380,11 @@ pub fn run(
                     | "updateMessageEdited"
                     | "updateFile"
                     | "updateUser"
+                    | "updateUserStatus"
+                    | "updateBasicGroup"
+                    | "updateSupergroup"
+                    | "updateChatNotificationSettings"
+                    | "updateScopeNotificationSettings"
                     | "updateChatAction"
             )
         {

@@ -146,7 +146,7 @@ const keys = [
   ["Ctrl / ⌘ ,", "Настройки"],
   ["Ctrl / ⌘ /", "Быстрые клавиши"],
   ["Shift Enter", "Новая строка"],
-  ["Esc", "Закрыть окно или отменить ответ"],
+  ["Esc", "Закрыть окно, отменить ответ или правку"],
 ];
 export function Shortcuts() {
   return (
@@ -172,7 +172,8 @@ export function useKeys() {
         else if (s.modal) set({ modal: "" });
         else if (s.find) set({ find: false });
         else if (s.query) set({ query: "", results: [] });
-        else set({ reply: undefined });
+        else if (!s.editing?.token)
+          set({ reply: undefined, editing: undefined });
         return;
       }
       if (s.viewer || (!e.ctrlKey && !e.metaKey)) return;

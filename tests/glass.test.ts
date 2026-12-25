@@ -1,34 +1,71 @@
 import { expect, it } from "vitest";
-import { bezel, edgeOf, refract } from "../src/glass/optics";
-it("refracts the rim more than the interior", () => {
+import {
+  themeVariables,
+  themes,
+  wallpaperUrl,
+  MAX_WALLPAPER_BYTES,
+} from "../src/glass/theme";
+it("uses Telegram-style palette and compact defaults", () => {
+  expect(Object.keys(themes)).toEqual([
+    "Night",
+    "Tinted",
+    "OLED",
+    "Classic Blue",
+  ]);
+  expect(themeVariables({ theme: "OLED" })).toMatchObject({
+    bg: "#080808",
+    blur: "22px",
+    alpha: 0.84,
+    font: "15px",
+    scale: 1,
+  });
+});
+it("disables compositing and clamps invalid settings in performance mode", () => {
   expect(
-    Math.max(...Array.from({ length: 256 }, (_, i) => bezel(i / 255))),
-  ).toBe(1);
-  expect(bezel(0)).toBeGreaterThan(0.99);
-  expect(bezel(0.15)).toBeGreaterThan(bezel(0.8));
-  expect(bezel(1)).toBe(0);
+    themeVariables({
+      performance: "Максимум FPS",
+      blur: 200,
+      glass: 5,
+      scale: 900,
+    }),
+  ).toMatchObject({ blur: "0px", alpha: 1, scale: 1.3 });
+  expect(
+    themeVariables({ blur: -5, accent: "url(https://example.com)" }),
+  ).toMatchObject({ blur: "0px", accent: themes.Night.accent });
 });
-it("normal follows a round corner", () => {
-  const edge = { distance: 0, x: 0, y: 0 };
-  edgeOf(48, 48, 50, 50, 10, edge);
-  expect(edge.x).toBeCloseTo(Math.SQRT1_2);
-  expect(edge.y).toBeCloseTo(Math.SQRT1_2);
-  expect(edge.distance).toBeGreaterThan(0);
+it("accepts bounded local raster data only", () => {
+  expect(wallpaperUrl("data:image/png;base64,aGVsbG8=")).toBe(
+    "data:image/png;base64,aGVsbG8=",
+  );
+  expect(wallpaperUrl("https://example.com/image.png")).toBe("");
+  expect(wallpaperUrl("data:image/svg+xml;base64,aGVsbG8=")).toBe("");
+  expect(
+    wallpaperUrl(
+      "data:image/png;base64," + "A".repeat(MAX_WALLPAPER_BYTES * 2),
+    ),
+  ).toBe("");
 });
-it("separates colours on a grayscale ramp and leaves the center clear", () => {
-  const make = () =>
-    ({
-      width: 100,
-      height: 100,
-      data: new Uint8ClampedArray(40000),
-    }) as ImageData;
-  const src = make(),
-    dst = make();
-  for (let i = 0; i < 10000; i++)
-    src.data.fill((i % 100) * 1.8, i * 4, i * 4 + 3);
-  refract(dst, src, 0, 0, 25, 2);
-  const index = (50 * 100 + 2) * 4;
-  expect(dst.data[index]).toBeGreaterThan(dst.data[index + 2]);
-  expect(dst.data[index + 3]).toBeGreaterThan(230);
-  expect(dst.data[(50 * 100 + 50) * 4 + 3]).toBe(0);
+it("migrates only legacy visual defaults and preserves privacy", async () => {
+  const { migrateTheme } = await import("../src/glass/theme");
+  expect(
+    migrateTheme({
+      accent: "#258ae0",
+      background: "#413266",
+      scale: 115,
+      ghost: true,
+      archive: true,
+      refraction: 78,
+    }),
+  ).toMatchObject({
+    theme: "Night",
+    accent: themes.Night.accent,
+    background: themes.Night.background,
+    scale: 100,
+    ghost: true,
+    archive: true,
+  });
+  expect(migrateTheme({ accent: "#ff0000", scale: 125 })).toMatchObject({
+    accent: "#ff0000",
+    scale: 125,
+  });
 });

@@ -203,7 +203,7 @@ pub fn worker(
                     {
                         cache(&t, &m["last_message"])?;
                     }
-                    v = json!({"@type":"chat","id":chat,"title":m["title"],"type":m["type"],"photo":m["photo"],"last_read_outbox_message_id":m["last_read_outbox_message_id"],"unread_count":m["unread_count"],"last_message":m["last_message"]});
+                    v = json!({"@type":"chat","id":chat,"title":m["title"],"type":m["type"],"photo":m["photo"],"last_read_outbox_message_id":m["last_read_outbox_message_id"],"notification_settings":m["notification_settings"],"unread_count":m["unread_count"],"last_message":m["last_message"]});
                 }
                 "messages" | "foundChatMessages" | "foundMessages" => {
                     for m in v["messages"].as_array().into_iter().flatten() {
@@ -225,9 +225,16 @@ pub fn worker(
                         v["retained"] = json!(true);
                     }
                 }
-                "updateUser" => {
-                    let u = &v["user"];
-                    v = json!({"@type":"user","id":u["id"],"first_name":u["first_name"],"last_name":u["last_name"]});
+                "updateUser" | "user" => {
+                    // Keep only the metadata used by the UI for both update
+                    // events and direct user responses. Null photo means it
+                    // was removed; @extra identifies getMe.
+                    let u = if kind(&v) == "updateUser" {
+                        &v["user"]
+                    } else {
+                        &v
+                    };
+                    v = json!({"@type":"user","id":u["id"],"first_name":u["first_name"],"last_name":u["last_name"],"profile_photo":u["profile_photo"],"status":u["status"],"type":u["type"],"verification_status":u["verification_status"],"is_verified":u["is_verified"],"@extra":v["@extra"]});
                 }
                 _ => (),
             }

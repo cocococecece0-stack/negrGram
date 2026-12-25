@@ -39,8 +39,70 @@ const { chromium } = require("playwright");
       window.probeAuth = location.search === "?authProbe";
       window.authCalls = [];
       window.logs = [];
+      window.avatarCalls = [];
+      window.mediaDownloads = [];
+      const portrait = document.createElement("canvas");
+      portrait.width = portrait.height = 48;
+      const paint = portrait.getContext("2d");
+      if (paint) {
+        paint.fillStyle = "#c5a57b";
+        paint.fillRect(0, 0, 48, 48);
+        paint.fillStyle = "#355d78";
+        paint.beginPath();
+        paint.arc(24, 42, 18, 0, Math.PI * 2);
+        paint.fill();
+        paint.fillStyle = "#65523f";
+        paint.beginPath();
+        paint.arc(24, 18, 11, 0, Math.PI * 2);
+        paint.fill();
+      }
+      const portraitURL = paint ? portrait.toDataURL("image/png") : "";
+      window.demoMini = paint
+        ? portrait.toDataURL("image/jpeg").split(",")[1]
+        : "";
+      const illustrations = [
+        ["#48678f", "#c1d9ec", "#395f8c"],
+        ["#80566a", "#ecc8a6", "#754b50"],
+        ["#3d7e77", "#d9e9d4", "#305954"],
+        ["#6373a1", "#eabca5", "#4c4971"],
+        ["#9c795d", "#f1d7b4", "#7c5346"],
+      ].map(([bg, skin, shirt], i) => {
+        paint.fillStyle = bg;
+        paint.fillRect(0, 0, 48, 48);
+        paint.fillStyle = shirt;
+        paint.beginPath();
+        paint.ellipse(24, 47, 23, 18, 0, 0, Math.PI * 2);
+        paint.fill();
+        paint.fillStyle = skin;
+        paint.beginPath();
+        paint.ellipse(24, 20, 11, 14, 0, 0, Math.PI * 2);
+        paint.fill();
+        paint.fillStyle = [
+          "#24394a",
+          "#553244",
+          "#3b302b",
+          "#473851",
+          "#584539",
+        ][i];
+        paint.beginPath();
+        paint.ellipse(24, 12, 13, 9, 0, Math.PI, Math.PI * 2);
+        paint.fill();
+        paint.fillStyle = "#293544";
+        paint.fillRect(20, 20, 2, 2);
+        paint.fillRect(27, 20, 2, 2);
+        return portrait.toDataURL("image/png");
+      });
+      const imageFile = (id, path) => ({
+        id,
+        size: 3200,
+        local: {
+          is_downloading_completed: !!path,
+          can_be_downloaded: true,
+          path: path || "",
+        },
+      });
       window.push = (x) => emit(x);
-      const t = Date.UTC(2026, 0, 12, 11, 24) / 1000;
+      const t = Math.floor(Date.now() / 1000) - 1200;
       const msg = (text, id, out = false) => ({
         chat_id: 112,
         id,
@@ -59,9 +121,25 @@ const { chromium } = require("playwright");
         msg("Давай сравним две темы на большом экране.", 4),
         { ...msg("Хорошо, в 15:30 удобно?", 5, true), edit_date: t - 60 },
         msg("Да, до встречи!", 6),
+        msg("И не забудь прислать ссылку на новый макет.", 7),
+        msg("Вечером посмотрю с телефона ✨", 8),
       ];
       window.__TAURI_INTERNALS__ = {
-        convertFileSrc: (x) => (x.startsWith("blob:") ? x : "/logo.png"),
+        convertFileSrc: (x) =>
+          x === "/fixture/avatar-decode-error.png"
+            ? "data:image/png;base64,AAAA"
+            : x.startsWith("/fixture/") && portraitURL
+              ? x === "/fixture/big.png"
+                ? illustrations[1]
+                : x.startsWith("/fixture/other-")
+                  ? illustrations[
+                      Number(x.match(/other-(\d+)/)?.[1] || 0) %
+                        illustrations.length
+                    ]
+                  : portraitURL
+              : x.startsWith("blob:")
+                ? x
+                : "/logo.png",
         metadata: {
           currentWindow: { label: "main" },
           currentWebview: { label: "main" },
@@ -90,11 +168,15 @@ const { chromium } = require("playwright");
             return { locked, enabled: !!pin, ...session, minutes: 5 };
           }
           if (
-            (k === "request" || k === "start") &&
+            (k === "request" || k === "start" || k === "avatar_data") &&
             (a.session?.slot !== slot ||
               a.session?.generation !== session.generation)
           )
             throw Error("Stale session request");
+          if (k === "avatar_data") {
+            window.avatarCalls.push(a.fileId);
+            return a.fileId === 502 ? illustrations[0] : null;
+          }
           if (k === "transfer") {
             window.saved = a;
             return a.op === "import" ? { accent: "#258ae0" } : true;
@@ -142,6 +224,8 @@ const { chromium } = require("playwright");
             });
           }
           if (a?.q) {
+            if (a.q["@type"] === "downloadFile")
+              window.mediaDownloads.push(a.q.file_id);
             if (!window.stress)
               window.logs.push([a.q["@type"], a.q.type?.["@type"]]);
             if (a.q.audio) window.voice = atob(a.q.audio).slice(0, 60);
@@ -178,6 +262,12 @@ const { chromium } = require("playwright");
                 id: 112,
                 first_name: "Алексей",
                 last_name: "Орлов",
+                profile_photo: { small: imageFile(501, "") },
+                status: {
+                  "@type": "userStatusOnline",
+                  expires: Date.now() / 1000 + 1800,
+                },
+                verification_status: { is_verified: true },
               });
               [
                 "Алексей Орлов",
@@ -195,8 +285,36 @@ const { chromium } = require("playwright");
                   title,
                   type: {
                     "@type": i % 2 ? "chatTypeSupergroup" : "chatTypePrivate",
+                    user_id: i % 2 ? undefined : 112 + i * 47,
+                    is_channel: i === 5,
+                    supergroup_id: i % 2 ? 112 + i * 47 : undefined,
                   },
+                  ...(i === 1
+                    ? {
+                        photo: {
+                          small: imageFile(
+                            502,
+                            "/fixture/avatar-decode-error.png",
+                          ),
+                        },
+                      }
+                    : i === 2
+                      ? { photo: { big: imageFile(503, "/fixture/big.png") } }
+                      : i > 2 && i < 6
+                        ? {
+                            photo: {
+                              small: imageFile(
+                                504 + i,
+                                "/fixture/other-" + i + ".png",
+                              ),
+                            },
+                          }
+                        : {}),
                   unread_count: [0, 3, 0, 16, 0, 8, 0, 1][i],
+                  notification_settings: {
+                    use_default_mute_for: false,
+                    mute_for: i === 5 ? 3600 : 0,
+                  },
                   last_message: {
                     ...msg(
                       [
@@ -214,6 +332,14 @@ const { chromium } = require("playwright");
                     date: t - i * 820,
                   },
                 }),
+              );
+              setTimeout(
+                () =>
+                  emit({
+                    "@type": "updateFile",
+                    file: imageFile(501, "/fixture/portrait.png"),
+                  }),
+                60,
               );
             }, 20);
             return {};
@@ -280,6 +406,8 @@ const { chromium } = require("playwright");
     });
     await require("./auth-ui.cjs")(context);
     if (process.env.AUTH_ONLY === "1") return;
+    await require("./media-ui.cjs")(context);
+    await require("./layout-ui.cjs")(context);
     await p.goto("http://127.0.0.1:4296/");
     const snap = async (name) => {
       await p.waitForTimeout(380);
@@ -288,18 +416,15 @@ const { chromium } = require("playwright");
 
     await p.locator(".row").first().click();
     await p.locator(".deleted").waitFor();
-    await p.waitForFunction(
-      () =>
-        document.querySelectorAll("canvas.lens").length === 5 &&
-        [...document.querySelectorAll("canvas.lens")].every(
-          (el) =>
-            el.width > 10 &&
-            el.getContext("2d").getImageData(2, el.height / 2, 1, 1).data[3] >
-              100,
-        ),
+    await p.locator(".bubble.group-prev").first().waitFor();
+    await p.locator(".row .avatar img").first().waitFor();
+    await p.waitForFunction(() =>
+      getComputedStyle(
+        document.querySelector("header"),
+      ).backdropFilter.includes("blur"),
     );
-    if (await p.locator(".row canvas,.bubble canvas").count())
-      throw Error("per-row lens");
+    if (await p.locator("canvas.lens,canvas.wall").count())
+      throw Error("canvas refraction still present");
     if (
       await p.evaluate(() =>
         [...document.querySelectorAll(".bubble,.row")].some(
@@ -308,11 +433,7 @@ const { chromium } = require("playwright");
       )
     )
       throw Error("per-row blur");
-    await p.locator("header").hover();
-    await p.waitForFunction(() =>
-      document.querySelector("header").style.getPropertyValue("--spot-x"),
-    );
-    console.log("lens pixels, panel scope and pointer light passed");
+    console.log("native glass and panel scope passed");
     const field = p.locator(".composer textarea");
     await field.fill("Черновик");
     await p.locator(".row").nth(1).click();
@@ -353,16 +474,19 @@ const { chromium } = require("playwright");
     console.log(
       "draft isolation, error recovery, pinning, search, read receipts and shortcuts passed",
     );
+    await p.locator(".feed").evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
     await snap("03-chat-demo");
     await p.getByText("изм.", { exact: true }).click();
     await snap("04-history-demo");
     await p.mouse.click(100, 150);
     await p.getByText("Настроить интерфейс").click();
-    await p.getByText("Мята", { exact: true }).click();
+    await p.getByText("Tinted", { exact: true }).click();
     if (
       (await p.evaluate(() =>
         document.documentElement.style.getPropertyValue("--accent"),
-      )) !== "#087f78"
+      )) !== "#91a9e8"
     )
       throw Error("theme");
     await snap("05-style-demo");
@@ -372,17 +496,46 @@ const { chromium } = require("playwright");
         .evaluate((el) => el.scrollHeight <= el.clientHeight + 1))
     )
       throw Error("style clipped");
-    await p.locator(".style select").selectOption("Максимум FPS");
-    await p
-      .locator("canvas.lens,canvas.wall,.aurora")
-      .first()
-      .waitFor({ state: "detached" });
-    await p.locator(".style select").selectOption("Баланс");
+    const raster = await p.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 32;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#254965";
+      ctx.fillRect(0, 0, 32, 32);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+    await p.locator(".style input[type=file]").setInputFiles({
+      name: "wallpaper.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(raster, "base64"),
+    });
+    await p.waitForFunction(() =>
+      document
+        .querySelector(".wall")
+        .style.backgroundImage.includes("data:image/png"),
+    );
+    await p.getByTitle("Убрать обои").click();
     await p.waitForFunction(
-      () => document.querySelector(".style canvas")?.width > 100,
+      () =>
+        !document
+          .querySelector(".wall")
+          .style.backgroundImage.includes("data:image/png"),
+    );
+    await p.locator(".style select").selectOption("Максимум FPS");
+    await p.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector(".style")).backdropFilter ===
+        "none",
+    );
+    await p.locator(".style select").selectOption("Баланс");
+    await p.waitForFunction(() =>
+      getComputedStyle(
+        document.querySelector(".style"),
+      ).backdropFilter.includes("blur"),
     );
     console.log("glass performance mode passed");
-    await p.getByText("Север", { exact: true }).click();
+    await p.getByText("Night", { exact: true }).click();
     await p.mouse.click(100, 150);
     await p.getByTitle("Режим призрака").click();
     await p.getByText("Настройки", { exact: true }).click();
@@ -455,18 +608,18 @@ const { chromium } = require("playwright");
     await p.getByTitle("Экспорт переписки").click();
     await p.getByText("Markdown", { exact: true }).click();
     await p.waitForFunction(
-      () => window.saved?.op === "md" && window.saved.data.length === 6,
+      () => window.saved?.op === "md" && window.saved.data.length === 8,
     );
     await p.locator(".error").click();
     await p.keyboard.press("Escape");
     await p.evaluate(() => {
-      for (let id of [8, 9])
+      for (let id of [20, 21])
         window.push({
           "@type": "updateNewMessage",
           message: {
             id,
             chat_id: 112,
-            date: 1768180000,
+            date: Math.floor(Date.now() / 1000) + id,
             content: {
               photo: {
                 sizes: [
@@ -522,14 +675,14 @@ const { chromium } = require("playwright");
         "@type": "updateNewMessage",
         message: {
           chat_id: 112,
-          id: 10,
-          date: 1768180001,
+          id: 22,
+          date: Math.floor(Date.now() / 1000) + 22,
           content: {
             "@type": "messageVideoNote",
             video_note: {
               duration: 1,
               video: {
-                id: 10,
+                id: 22,
                 local: { path, is_downloading_completed: true },
               },
             },

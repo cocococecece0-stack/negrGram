@@ -7,17 +7,20 @@ import {
   type Session,
   type SessionEvent,
 } from "./session";
+import { updateFilePath, type FilePaths } from "./mediaFiles";
+import { migrateTheme } from "../glass/theme";
 export type TD = Record<string, any>;
 export const defaults: TD = {
   pins: [],
   glass: 84,
-  refraction: 78,
-  blur: 24,
-  scale: 115,
-  font: 17,
-  radius: 21,
-  accent: "#258ae0",
-  background: "#413266",
+  blur: 22,
+  scale: 100,
+  font: 15,
+  radius: 15,
+  theme: "Night",
+  wallpaper: "",
+  accent: "#40a7e3",
+  background: "#101b26",
   performance: "Баланс",
   ghost: false,
   unread: true,
@@ -51,6 +54,7 @@ interface State {
   story?: TD;
   network: string;
   reply?: TD;
+  editing?: { chat_id: number; id: number; text: string; token?: string };
   target?: number;
   calls: TD[];
   auth: string;
@@ -59,6 +63,9 @@ interface State {
   settings: TD;
   chats: TD;
   users: TD;
+  userDetails: TD;
+  groupDetails: TD;
+  notificationScopes: TD;
   messages: TD[];
   current: number;
   modal: string;
@@ -67,7 +74,7 @@ interface State {
   folder: string;
   me: number;
   query: string;
-  files: Map<number, string>;
+  files: FilePaths;
   results: TD[];
   action: TD;
 }
@@ -93,6 +100,9 @@ export const useAppStore = create<State>(() => ({
   settings: defaults,
   chats: {},
   users: {},
+  userDetails: {},
+  groupDetails: {},
+  notificationScopes: {},
   messages: [],
   current: 0,
   modal: "",
@@ -208,6 +218,68 @@ export function submitAuth(expected: string, type: string, data: TD) {
       set({ authPending: null, error: String(e) });
   });
 }
+export function editMessage(message: TD) {
+  const s = get();
+  if (
+    s.security.locked ||
+    s.switching !== null ||
+    s.current !== message.chat_id ||
+    !message.is_outgoing ||
+    message.deleted_at ||
+    message.sending_state ||
+    message.content?.["@type"] !== "messageText" ||
+    !message.content.text?.text ||
+    message.can_be_edited === false ||
+    s.editing?.token
+  )
+    return;
+  set({
+    editing: {
+      chat_id: message.chat_id,
+      id: message.id,
+      text: message.content.text.text,
+    },
+    reply: undefined,
+  });
+}
+export function submitEdit() {
+  const s = get(),
+    edit = s.editing;
+  if (
+    !edit ||
+    edit.token ||
+    edit.chat_id !== s.current ||
+    !edit.text.trim() ||
+    s.security.locked ||
+    s.switching !== null ||
+    !currentSession()
+  )
+    return;
+  const token = crypto.randomUUID();
+  set({ editing: { ...edit, token } });
+  return td(
+    "editMessageText",
+    {
+      chat_id: edit.chat_id,
+      message_id: edit.id,
+      input_message_content: {
+        "@type": "inputMessageText",
+        text: { "@type": "formattedText", text: edit.text },
+      },
+      "@extra": { edit: token },
+    },
+    (error) => finishEdit(token, String(error)),
+  );
+}
+function finishEdit(token: string, error?: string) {
+  const edit = get().editing;
+  if (edit?.token !== token) return;
+  set(
+    error
+      ? { editing: { ...edit, token: undefined }, error }
+      : { editing: undefined },
+  );
+}
 export function update(key: string, value: any) {
   configure({ [key]: value });
 }
@@ -261,6 +333,7 @@ export function select(current: number) {
     find: false,
     highlight: undefined,
     reply: undefined,
+    editing: undefined,
     target: anchor,
     messages: [],
     query: "",
@@ -381,6 +454,10 @@ function event(v: TD) {
       break;
 
     case "error":
+      if (v["@extra"]?.edit) {
+        finishEdit(v["@extra"].edit, String(v.message));
+        break;
+      }
       if (v["@extra"]?.authStep) {
         const { auth, authStep } = v["@extra"];
         // Saved-credentials bootstrap errors have no manual request token.
@@ -421,7 +498,50 @@ function event(v: TD) {
     case "user":
       set({
         users: { ...s.users, [v.id]: [v.first_name, v.last_name].join(" ") },
+        userDetails: {
+          ...s.userDetails,
+          [v.id]: { ...s.userDetails[v.id], ...v },
+        },
         ...(v["@extra"] === "me" ? { me: v.id } : {}),
+      });
+      break;
+    case "updateBasicGroup":
+    case "updateSupergroup":
+    case "basicGroup":
+    case "supergroup": {
+      const group = v.basic_group || v.supergroup || v;
+      const key =
+        (["updateBasicGroup", "basicGroup"].includes(k) ? "basic:" : "super:") +
+        group.id;
+      set({
+        groupDetails: {
+          ...s.groupDetails,
+          [key]: {
+            member_count: group.member_count,
+            verification_status: group.verification_status,
+            is_verified: group.is_verified,
+          },
+        },
+      });
+      break;
+    }
+    case "updateChatNotificationSettings":
+      chat(c, { notification_settings: v.notification_settings });
+      break;
+    case "updateScopeNotificationSettings":
+      set({
+        notificationScopes: {
+          ...s.notificationScopes,
+          [v.scope["@type"]]: v.notification_settings,
+        },
+      });
+      break;
+    case "updateUserStatus":
+      set({
+        userDetails: {
+          ...s.userDetails,
+          [v.user_id]: { ...s.userDetails[v.user_id], status: v.status },
+        },
       });
       break;
     case "updateChatLastMessage":
@@ -459,6 +579,7 @@ function event(v: TD) {
         });
       break;
     case "message":
+      if (v["@extra"]?.edit) finishEdit(v["@extra"].edit);
       finish(v["@extra"]?.sent, false);
       if (active) {
         merge([v]);
@@ -549,13 +670,8 @@ function event(v: TD) {
     case "file":
     case "updateFile": {
       const f = v.file || v;
-      if (f.local?.is_downloading_completed) {
-        const files = new Map(s.files);
-        files.delete(f.id);
-        files.set(f.id, f.local.path);
-        while (files.size > 256) files.delete(files.keys().next().value!);
-        set({ files });
-      }
+      const files = updateFilePath(s.files, f);
+      if (files !== s.files) set({ files });
       break;
     }
   }
@@ -566,7 +682,9 @@ async function start(session: Session) {
   started = true;
   try {
     const settings = await invoke<TD>("start", { session });
-    deliver(session, () => set({ settings: { ...defaults, ...settings } }));
+    deliver(session, () =>
+      set({ settings: { ...defaults, ...migrateTheme(settings) } }),
+    );
   } catch (e) {
     started = false;
     throw e;

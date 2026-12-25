@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod avatars;
 mod models;
 mod security;
 mod session;
@@ -27,6 +28,10 @@ fn request(
         if !g.switch(u8::try_from(id(&q["slot"])).map_err(|e| e.to_string())?)? {
             return Ok(());
         }
+        // Retire the old process' sole asset-protocol scope before restart.
+        let _ = app
+            .asset_protocol_scope()
+            .forbid_directory(g.root.join("media"), true);
         // The old root remains immutable until the worker drains and exits.
         // No receiver may exist yet (or initialization may already have failed).
         let not_started = app
@@ -40,13 +45,16 @@ fn request(
         }
         return Ok(());
     }
-    if kind(&q) == "sendMessage"
+    if matches!(kind(&q), "sendMessage" | "editMessageText")
         && (kind(&q["input_message_content"]) != "inputMessageText"
             || q["input_message_content"]["text"]["text"]
                 .as_str()
                 .is_none())
     {
         return Err("Недопустимый запрос".into());
+    }
+    if kind(&q) == "editMessageText" && (id(&q["chat_id"]) == 0 || id(&q["message_id"]) <= 0) {
+        return Err("Недопустимое сообщение для редактирования".into());
     }
     client.0.send(q).map_err(|e| e.to_string())
 }
@@ -143,7 +151,13 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             use tauri::{menu::MenuBuilder, tray::TrayIconBuilder};
-            let gate = security::Gate::new(app.path().app_local_data_dir()?)?;
+            let base = app.path().app_local_data_dir()?;
+            let gate = security::Gate::new(base.clone())?;
+            // Only the active slot is accessible to convertFileSrc, never the
+            // databases or media of the other local accounts.
+            let media = avatars::media_root(&base, gate.session.slot)?;
+            app.asset_protocol_scope().allow_directory(media, true)?;
+            app.manage(avatars::Registry::default());
             app.manage(Mutex::new(gate));
             security::watch(app.handle().clone());
             let menu = MenuBuilder::new(app)
@@ -224,6 +238,7 @@ fn main() {
         .manage(Mutex::new(Some(rx)))
         .invoke_handler(tauri::generate_handler![
             vault::archived_media,
+            avatars::avatar_data,
             request,
             start,
             glass,

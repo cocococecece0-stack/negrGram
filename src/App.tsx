@@ -7,7 +7,7 @@ import {
   ArchiveButton,
 } from "./components/DesktopTools";
 import { Gallery } from "./components/MessageList";
-import { LockKeyhole } from "lucide-react";
+import { LockKeyhole, BadgeCheck, BellOff } from "lucide-react";
 import { protect } from "./store/useAppStore";
 import {
   HeaderTools,
@@ -17,7 +17,15 @@ import {
 } from "./components/ConversationTools";
 import { Stories } from "./components/Stories";
 import { createRoot } from "react-dom/client";
-import { useEffect } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { applyTheme } from "./glass/theme";
+import {
+  conversationStatus,
+  unreadChats,
+  groupKey,
+  isVerified,
+  muted,
+} from "./components/chatPresentation";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -31,7 +39,6 @@ import {
   X,
   Minus,
   Square,
-  Send,
 } from "lucide-react";
 import {
   boot,
@@ -119,6 +126,22 @@ function Desktop() {
   const enabled = useApp((s) => s.security.enabled),
     media = useApp((s) => s.mediaId);
   const find = useApp((s) => s.find);
+  const chats = useApp((s) => s.chats),
+    folders = useApp((s) => s.folders),
+    sidebar = useApp((s) => Number(s.settings.sidebarWidth) || 326);
+  const [width, resize] = useState(sidebar);
+  const drag = useRef<{ start: number; width: number } | null>(null);
+  const constrain = (value: number) =>
+    Math.max(224, Math.min(480, window.innerWidth - 390, value));
+  useEffect(() => {
+    resize(constrain(sidebar));
+  }, [sidebar]);
+  useEffect(() => {
+    const adjust = () => resize((value) => constrain(value));
+    window.addEventListener("resize", adjust);
+    return () => window.removeEventListener("resize", adjust);
+  }, []);
+
   const viewer = useApp((s) => s.viewer),
     network = useApp((s) => s.network);
   const current = useApp((s) => s.current),
@@ -127,9 +150,24 @@ function Desktop() {
     folder = useApp((s) => s.folder),
     me = useApp((s) => s.me),
     ghost = useApp((s) => s.settings.ghost);
+  const user = useApp((s) => s.userDetails[c?.type?.user_id]),
+    group = useApp((s) => s.groupDetails[groupKey(c)]),
+    mutedChat = useApp((s) => !!c && muted(c, s.notificationScopes));
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const status = c
+    ? action || (network ? network : conversationStatus(c, user, now, group))
+    : "";
+
   return (
-    <main>
-      <LiquidGlassPanel as="nav">
+    <main
+      className="desktop"
+      style={{ "--sidebar-width": width + "px" } as CSSProperties}
+    >
+      <LiquidGlassPanel as="nav" className="rail" aria-label="Разделы">
         {[MessageCircleMore, Users, Megaphone, Phone, Bookmark, Settings].map(
           (Icon, i) => {
             const label = [
@@ -140,9 +178,21 @@ function Desktop() {
               "Избранное",
               "Настройки",
             ][i];
+            const count =
+              i < 3
+                ? unreadChats(
+                    Object.values(chats),
+                    i === 0 ? "Все" : label,
+                    folders,
+                  )
+                : 0;
             return (
               <button
                 key={label}
+                title={label}
+                aria-pressed={
+                  i < 3 ? folder === (i ? label : "Все") : undefined
+                }
                 className={folder === (i ? label : "Все") ? "active" : ""}
                 onClick={() => {
                   if (i < 3)
@@ -161,8 +211,16 @@ function Desktop() {
                   if (i === 5) set({ modal: "settings" });
                 }}
               >
-                <Icon />
-                {label}
+                <span className="rail-icon">
+                  <Icon size={22} />
+                  {count > 0 && (
+                    <span className="rail-badge">
+                      {Math.min(count, 99)}
+                      {count > 99 ? "+" : ""}
+                    </span>
+                  )}
+                </span>
+                <span>{label}</span>
               </button>
             );
           },
@@ -185,17 +243,98 @@ function Desktop() {
         </div>
       </LiquidGlassPanel>
       <ChatList />
+      <div
+        className="sidebar-resizer"
+        role="separator"
+        aria-label="Ширина списка чатов"
+        aria-orientation="vertical"
+        aria-valuemin={224}
+        aria-valuemax={480}
+        aria-valuenow={width}
+        tabIndex={0}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          drag.current = { start: e.clientX, width };
+        }}
+        onPointerMove={(e) => {
+          if (drag.current)
+            resize(
+              constrain(drag.current.width + e.clientX - drag.current.start),
+            );
+        }}
+        onPointerUp={(e) => {
+          if (!drag.current) return;
+          const w = constrain(
+            drag.current.width + e.clientX - drag.current.start,
+          );
+          drag.current = null;
+          resize(w);
+          update("sidebarWidth", w);
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+          resize(constrain(sidebar));
+        }}
+        onLostPointerCapture={() => {
+          drag.current = null;
+        }}
+        onDoubleClick={() => {
+          const w = constrain(326);
+          resize(w);
+          update("sidebarWidth", w);
+        }}
+        onKeyDown={(e) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+            return;
+          e.preventDefault();
+          const w = constrain(
+            e.key === "Home"
+              ? 224
+              : e.key === "End"
+                ? 480
+                : width + (e.key === "ArrowLeft" ? -16 : 16),
+          );
+          resize(w);
+          update("sidebarWidth", w);
+        }}
+      />
       <section className="chat">
         <LiquidGlassPanel as="header">
           {c && (
             <>
               <Avatar chat={c} />
               <div className="truncate">
-                <b>{c.title}</b>
-                <p>{action || "ID " + current}</p>
+                <div className="header-title">
+                  <b className="truncate">{c.title}</b>
+                  {isVerified(user || group) && (
+                    <BadgeCheck
+                      size={17}
+                      className="verified"
+                      aria-label="Подтверждённый аккаунт"
+                    />
+                  )}
+                  {mutedChat && (
+                    <BellOff
+                      size={15}
+                      className="muted-icon"
+                      aria-label="Без уведомлений"
+                    />
+                  )}
+                </div>
+                <p
+                  className={
+                    action || status === "в сети"
+                      ? "chat-status live"
+                      : "chat-status"
+                  }
+                >
+                  {status}
+                </p>
               </div>
             </>
           )}
+          {!c && <div className="header-placeholder">Сообщения</div>}
           <HeaderTools />
           <button
             className={ghost ? "primary" : ""}
@@ -209,16 +348,19 @@ function Desktop() {
         {current ? (
           <MessageList key={current} />
         ) : (
-          <div className="center">
-            <Send size={52} className="logo" />
-            <p>Выберите чат, чтобы начать общение</p>
+          <div className="center empty-chat">
+            <div className="empty-icon">
+              <MessageCircleMore size={46} strokeWidth={1.5} />
+            </div>
+            <h2>Ваши сообщения</h2>
+            <p>Выберите чат в списке, чтобы начать общение</p>
           </div>
         )}
       </section>
       <Modal />
       {media !== 0 && <Gallery />}
       {viewer !== 0 && <Stories key={viewer} />}
-      {network && <span className="network">{network}</span>}
+      {network && !current && <span className="network">{network}</span>}
     </main>
   );
 }
@@ -232,20 +374,7 @@ function App() {
     boot().catch((e) => set({ error: String(e) }));
   }, []);
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.mode = s.performance;
-    for (const [k, v] of Object.entries({
-      alpha: s.glass / 100,
-      refraction: s.refraction,
-      blur: s.blur + "px",
-      softness: s.blur / 300,
-      radius: s.radius + "px",
-      accent: s.accent,
-      bg: s.background,
-      font: s.font + "px",
-      scale: s.scale / 115,
-    }))
-      root.style.setProperty("--" + k, String(v));
+    applyTheme(s);
   }, [s]);
   useEffect(() => {
     invoke("glass", {

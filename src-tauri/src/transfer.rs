@@ -2,6 +2,27 @@ use super::security::{atomic, Guard, R};
 use serde_json::Value;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
+fn wallpaper(s: &str) -> bool {
+    if s.is_empty() {
+        return true;
+    }
+    use base64::Engine;
+    let Some((kind, encoded)) = s.split_once(",") else {
+        return false;
+    };
+    if encoded.len() > 4 * 1024 * 1024 || encoded.is_empty() {
+        return false;
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+        return false;
+    };
+    match kind {
+        "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "data:image/jpeg;base64" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+        "data:image/webp;base64" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+        _ => false,
+    }
+}
 pub fn settings(v: &Value) -> R<Value> {
     let mut out = serde_json::Map::new();
     for (key, value) in v.as_object().ok_or("Ожидался JSON")? {
@@ -16,14 +37,21 @@ pub fn settings(v: &Value) -> R<Value> {
                 .as_array()
                 .is_some_and(|a| a.iter().all(Value::is_i64)),
             "performance" => matches!(value.as_str(), Some("Ультра" | "Баланс" | "Максимум FPS")),
+            "theme" => matches!(
+                value.as_str(),
+                Some("Night" | "Tinted" | "OLED" | "Classic Blue")
+            ),
+            "wallpaper" => value.as_str().is_some_and(wallpaper),
+            // v1.2 optical settings no longer apply.
+            "refraction" => continue,
             name => {
                 let range = match name {
                     "glass" => 40..=100,
                     "blur" => 0..=60,
-                    "refraction" => 0..=100,
-                    "scale" => 95..=130,
-                    "font" => 14..=24,
+                    "scale" => 85..=130,
+                    "font" => 12..=24,
                     "radius" => 4..=32,
+                    "sidebarWidth" => 224..=480,
                     _ => continue,
                 };
                 value.as_i64().is_some_and(|n| range.contains(&n))
@@ -86,7 +114,7 @@ pub async fn transfer(app: tauri::AppHandle, op: String, data: Value) -> R<Value
                 return Ok(Value::Null);
             };
             let path = p.into_path().map_err(|e| e.to_string())?;
-            if path.metadata().map_err(|e| e.to_string())?.len() > 1024 * 1024 {
+            if path.metadata().map_err(|e| e.to_string())?.len() > 5 * 1024 * 1024 {
                 return Err("Слишком большой файл настроек".into());
             }
             let raw = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -151,4 +179,28 @@ pub async fn transfer(app: tauri::AppHandle, op: String, data: Value) -> R<Value
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn portable_visual_settings_preserve_privacy_and_reject_remote_wallpapers() {
+        let data = json!({
+            "theme":"OLED", "glass":60, "scale":85, "font":12,
+            "sidebarWidth":320, "wallpaper":"data:image/png;base64,iVBORw0KGgo=",
+            "ghost":true, "refraction":78, "unknown":"discard"
+        });
+        let filtered = settings(&data).unwrap();
+        assert_eq!(filtered["theme"], "OLED");
+        assert_eq!(filtered["scale"], 85);
+        assert_eq!(filtered["ghost"], true);
+        assert_eq!(filtered["wallpaper"], data["wallpaper"]);
+        assert!(filtered.get("refraction").is_none());
+        assert!(settings(&json!({"wallpaper":"https://example.com/a.png"})).is_err());
+        assert!(settings(&json!({"wallpaper":"data:image/svg+xml;base64,AA=="})).is_err());
+        assert!(settings(&json!({"theme":"Unknown"})).is_err());
+    }
 }
