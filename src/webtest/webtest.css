@@ -1,0 +1,82 @@
+:root {
+  --text: #eef4fa;
+  --muted: #a2afbd;
+  --scale: 1;
+  --accent: #55afe2;
+  --panel: #162431;
+  --bg: #101b26;
+  --chat-bg: #101b26;
+  --radius: 15px;
+  --font: 15px;
+}
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+#root {
+  min-height: 100vh;
+  min-height: 100dvh;
+  height: auto;
+  overflow: visible;
+}
+.webtest-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 12px;
+  border-bottom: var(--line);
+}
+.webtest-banner svg {
+  color: var(--accent);
+}
+.webtest-banner b {
+  font-size: 14px;
+  font-weight: 600;
+}
+.webtest-banner p,
+.webtest-note {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.webtest-note {
+  text-align: center;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 12px 18px 22px;
+}
+.login {
+  padding: 24px 12px;
+}
+.login .auth {
+  width: min(355px, 100%);
+  max-height: none;
+}
+.webtest-status {
+  padding: 24px;
+  gap: 12px;
+  text-align: center;
+}
+.webtest-status h1 {
+  justify-content: center;
+  font-weight: 650;
+  font-size: 23px;
+}
+.webtest-status p,
+.webtest-error {
+  max-width: 430px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.55;
+  text-align: center;
+}
+.webtest-success {
+  background: #254438;
+  color: #89d3a9;
+  border-radius: 50%;
+  padding: 12px;
+}

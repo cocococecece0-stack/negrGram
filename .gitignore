@@ -7,3 +7,7 @@ src-tauri/tdjson.bin
 .env.*
 !.env.example
 test-output/
+
+dist-web/
+__pycache__/
+*.pyc

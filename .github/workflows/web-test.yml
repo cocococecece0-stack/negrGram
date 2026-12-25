@@ -1,0 +1,52 @@
+name: Private web test (offline)
+on:
+  push:
+    branches: [web-testing]
+  pull_request:
+    branches: [web-testing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: private-webtest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Desktop build and unit regression
+        run: |
+          npm run build
+          npm test
+      - name: Offline real TDLib and private web build
+        run: |
+          unset NEGRGRAM_WEB_API_ID NEGRGRAM_WEB_API_HASH
+          python3 tests/tdjson-offline.py
+          npm run build:web
+          python3 -m unittest webtest.test_protocol
+      - name: Private web real pre-auth UI
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+          WEBTEST_SCREENSHOT: test-output/webtest-preauth.png
+        run: |
+          unset NEGRGRAM_WEB_API_ID NEGRGRAM_WEB_API_HASH
+          node tests/webtest-native.cjs
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: offline-web-preauth-ui
+          path: test-output/webtest-preauth.png
+          if-no-files-found: ignore
+          retention-days: 14

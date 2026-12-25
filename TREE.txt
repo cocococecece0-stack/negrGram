@@ -1,5 +1,6 @@
 .env.example
 .github/workflows/release.yml
+.github/workflows/web-test.yml
 .gitignore
 CHANGELOG.md
 IMPLEMENTATION_STATUS.md
@@ -10,6 +11,7 @@ docs/ARCHITECTURE.md
 docs/NEGRGLASS.md
 docs/PRIVACY_ARCHIVE.md
 docs/QA.md
+docs/WEB_TEST.md
 docs/WORKSPACE.md
 docs/screenshots/01-login.png
 docs/screenshots/02-linux-profile.png
@@ -26,6 +28,8 @@ docs/screenshots/12-studio-ultimate-demo.png
 docs/screenshots/12-webkitgtk.png
 docs/screenshots/13-optics-ultimate-demo.png
 docs/screenshots/14-tide-ultimate-demo.png
+docs/screenshots/web-test-mobile.png
+docs/screenshots/web-test-preauth.png
 index.html
 logo.png
 logo.svg
@@ -126,6 +130,7 @@ src-tauri/src/workspace_vault.rs
 src-tauri/tauri.conf.json
 src-tauri/tests/desktop.rs
 src/App.tsx
+src/components/AuthForm.tsx
 src/components/AuthModal.tsx
 src/components/ChatList.tsx
 src/components/ConversationTools.tsx
@@ -183,6 +188,10 @@ src/store/media.ts
 src/store/mediaFiles.ts
 src/store/session.ts
 src/store/useAppStore.ts
+src/webtest/controller.ts
+src/webtest/main.tsx
+src/webtest/transport.ts
+src/webtest/webtest.css
 src/workspace/ChatSelection.tsx
 src/workspace/CommandCenter.tsx
 src/workspace/MediaCenter.tsx
@@ -226,7 +235,18 @@ tests/ui.sh
 tests/updates-ui.cjs
 tests/visual-baselines.json
 tests/visual-responsive.cjs
+tests/web-login.test.ts
+tests/webtest-native.cjs
 tests/workspace-ui.cjs
 tests/workspace.test.ts
 tsconfig.json
 vite.config.ts
+vite.web.config.ts
+webtest/__init__.py
+webtest/native.py
+webtest/protocol.py
+webtest/server.py
+webtest/test_protocol.py
+webtest/ui/index.html
+webtest/ui/main.tsx
+webtest/worker.py
