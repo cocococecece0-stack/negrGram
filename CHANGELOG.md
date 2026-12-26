@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.4 — Conversation recovery & update preview
+- Preserve restored TDLib chat positions and reload actual IDs after initial synchronization. Retry an initially empty history with a bounded account-scoped request. Do not delete accounts, TDLib databases or local archives.
+- Send real TDLib photo/document captions from clipboard attachments, file selection and photo albums; retain the text on cancellation/error.
+- Full-height profile drawer with supplied contact/group information and real chat, media, Saved Messages and copy actions.
+- Restore panel transparency and backdrop blur for dialog/settings surfaces. Reduced dimming and surface-specific contrast; keep flat performance fallback.
+- In-app update check and bounded official GitHub download with SHA-256 manifest verification and explicit OS installer handoff. No silent execution; checksums are not publisher signatures. Windows updates in place via the verified installer; macOS/Linux retain OS-mediated installation.
+- No changes to stable main or account data formats.
+
 ## 1.4.3 — Media & Profiles Preview
 
 - Исправлены типы TDLib для отправки фото, альбомов и документов; добавлена отправка вставленных из буфера и перетащенных файлов только после явного подтверждения.

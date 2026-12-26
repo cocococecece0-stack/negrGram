@@ -1,9 +1,22 @@
-import { useEffect, useState } from "react";
-import { AtSign, Info, UsersRound, BadgeCheck } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import {
+  AtSign,
+  Info,
+  UsersRound,
+  BadgeCheck,
+  Phone,
+  MessageCircle,
+  Images,
+  Copy,
+  Settings2,
+  Bookmark,
+  Link,
+} from "lucide-react";
 import { loadProfile } from "../store/profiles";
-import { set, useAppStore, type TD } from "../store/useAppStore";
+import { get, set, select, useAppStore, type TD } from "../store/useAppStore";
 import { Avatar } from "./ChatList";
 import { conversationStatus, groupKey, isVerified } from "./chatPresentation";
+import { active, query } from "../store/lookup";
 import { useClientLabels } from "./clientLabels";
 
 type Target = Parameters<typeof loadProfile>[0];
@@ -16,9 +29,20 @@ export default function ProfilePanel({ route }: { route: string }) {
   const [, kind, raw] = route.split("/");
   const id = Number(raw);
   const label = useClientLabels();
+  const mounted = useRef(true),
+    openPending = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
   const [details, loaded] = useState<Awaited<ReturnType<typeof loadProfile>>>();
   const [failed, fail] = useState(false),
     [attempt, retry] = useState(0);
+  const [waiting, busy] = useState(false),
+    [feedback, setFeedback] = useState("");
   const me = useAppStore((s) => s.me);
   const cachedChat = useAppStore((s) =>
     kind === "chat" ? s.chats[id] : undefined,
@@ -57,15 +81,17 @@ export default function ProfilePanel({ route }: { route: string }) {
       active = false;
     };
   }, [kind, id, attempt]);
-  const user = details?.user || cachedUser,
-    chat = details?.chat || cachedChat;
-  const group = details?.group || cachedGroup,
+  const user = details?.user ? { ...cachedUser, ...details.user } : cachedUser,
+    chat = details?.chat ? { ...cachedChat, ...details.chat } : cachedChat;
+  const group = details?.group
+      ? { ...cachedGroup, ...details.group }
+      : cachedGroup,
     full = details?.full;
   const name =
     chat?.title ||
     [user?.first_name, user?.last_name].filter(Boolean).join(" ");
   const avatar: TD | undefined =
-    chat ||
+    (chat && { ...chat, photo: chat.photo || user?.profile_photo }) ||
     (user && {
       id: user.id,
       title: name,
@@ -79,6 +105,51 @@ export default function ProfilePanel({ route }: { route: string }) {
     (v) => typeof v === "string" && v.trim(),
   );
   const count = group?.member_count ?? full?.member_count;
+  const phone =
+    typeof user?.phone_number === "string" && user.phone_number
+      ? "+" + user.phone_number.replace(/^\+/, "")
+      : "";
+  async function openChat(media = false) {
+    if (openPending.current) return;
+    openPending.current = true;
+    busy(true);
+    setFeedback("");
+    try {
+      const session = active();
+      let selected = chat;
+      if (!selected && user?.id)
+        selected = await query(
+          "createPrivateChat",
+          { user_id: user.id, force: false },
+          session,
+        );
+      active(session);
+      if (!mounted.current || useAppStore.getState().modal !== route) return;
+      if (!selected?.id) throw Error(label("unavailable"));
+      set((s) => ({
+        chats: {
+          ...s.chats,
+          [selected!.id]: { ...s.chats[selected!.id], ...selected },
+        },
+        modal: "",
+      }));
+      select(selected.id);
+      if (media) set({ modal: "chatMedia" });
+    } catch (e) {
+      if (mounted.current) setFeedback(String(e));
+    } finally {
+      openPending.current = false;
+      if (mounted.current) busy(false);
+    }
+  }
+  async function copy(value: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      if (mounted.current) setFeedback(label("copied"));
+    } catch {
+      if (mounted.current) setFeedback(label("copyFailed"));
+    }
+  }
   return (
     <div className="profile-card">
       <h2>{label(kind === "me" ? "me" : "profile")}</h2>
@@ -94,13 +165,67 @@ export default function ProfilePanel({ route }: { route: string }) {
           <p>{conversationStatus(avatar, user, Date.now(), group, language)}</p>
         </div>
       )}
-      {(username || about || Number(count) > 0) && (
-        <dl>
+      {avatar && (
+        <div className="profile-actions">
+          <button
+            className="profile-primary"
+            disabled={waiting}
+            onClick={() => void openChat()}
+          >
+            {kind === "me" ? <Bookmark /> : <MessageCircle />}
+            <span>{label(kind === "me" ? "saved" : "message")}</span>
+          </button>
+          {kind === "me" ? (
+            <button onClick={() => set({ modal: "settings" })}>
+              <Settings2 />
+              <span>{label("settings")}</span>
+            </button>
+          ) : (
+            <button disabled={waiting} onClick={() => void openChat(true)}>
+              <Images />
+              <span>{label("media")}</span>
+            </button>
+          )}
+          {username && (
+            <button onClick={() => void copy("https://t.me/" + username)}>
+              <Link />
+              <span>{label("copyLink")}</span>
+            </button>
+          )}
+        </div>
+      )}
+      {(username || about || phone || Number(count) > 0) && (
+        <dl className="profile-details">
           {username && (
             <div>
               <AtSign />
               <dt>{label("username")}</dt>
-              <dd>@{username}</dd>
+              <dd>
+                @{username}
+                <button
+                  className="profile-copy"
+                  aria-label={label("copyUsername")}
+                  onClick={() => void copy("@" + username)}
+                >
+                  <Copy size={16} />
+                </button>
+              </dd>
+            </div>
+          )}
+          {phone && (
+            <div>
+              <Phone />
+              <dt>{label("phone")}</dt>
+              <dd>
+                {phone}
+                <button
+                  className="profile-copy"
+                  aria-label={label("copyPhone")}
+                  onClick={() => void copy(phone)}
+                >
+                  <Copy size={16} />
+                </button>
+              </dd>
             </div>
           )}
           {about && (
@@ -118,6 +243,11 @@ export default function ProfilePanel({ route }: { route: string }) {
             </div>
           )}
         </dl>
+      )}
+      {feedback && (
+        <small role="status" className="profile-feedback">
+          {feedback}
+        </small>
       )}
       {failed ? (
         <div className="media-feedback" role="status">

@@ -11,14 +11,14 @@ export function active(expected?:Session):Session {
     throw Error("Сеанс аккаунта сменился или заблокирован");
   return session;
 }
-export function query(type:string, fields:TD={}, session=active()):Promise<TD> {
+export function query(type:string, fields:TD={}, session=active(), timeoutMs=30_000):Promise<TD> {
   active(session);
   if (waits.size>=40) return Promise.reject(Error("Слишком много запросов"));
   const token=crypto.randomUUID();
   return new Promise((resolve,reject)=>{
     const clear=()=>{clearTimeout(timer);waits.delete(token);};
     const fail=(e:unknown)=>{clear();reject(e instanceof Error?e:Error(String(e)));};
-    const timer=setTimeout(()=>fail("Telegram не ответил вовремя"),30_000);
+    const timer=setTimeout(()=>fail("Telegram не ответил вовремя"),timeoutMs);
     waits.set(token,{ok:(v)=>{clear();try{active(session);resolve(v);}catch(e){fail(e);}},fail});
     invoke("request",{session,q:{"@type":type,...fields,"@extra":{lookup:token}}}).catch(fail);
   });

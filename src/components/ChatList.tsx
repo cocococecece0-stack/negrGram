@@ -411,8 +411,8 @@ export default function ChatList() {
         onScroll={(e) => {
           const el = e.currentTarget;
           if (el.scrollTop + el.clientHeight >= el.scrollHeight - 5)
-            td("loadChats", {
-              chat_list: folders.some((f) => String(f.id) === folder)
+            load(
+              folders.some((f) => String(f.id) === folder)
                 ? { "@type": "chatListFolder", chat_folder_id: Number(folder) }
                 : {
                     "@type":
@@ -420,9 +420,7 @@ export default function ChatList() {
                         ? "chatListArchive"
                         : "chatListMain",
                   },
-              limit: 100,
-              "@extra": "load",
-            });
+            );
         }}
       >
         {!list.length && !results.length && (

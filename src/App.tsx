@@ -101,7 +101,7 @@ function Modal() {
   if (!modal) return null;
   return (
     <div
-      className="overlay app-overlay"
+      className={"overlay app-overlay"+(modal.startsWith("profile/")?" profile-overlay":"")}
       ref={overlay}
       onMouseDown={() => set({ modal: "" })}
     >

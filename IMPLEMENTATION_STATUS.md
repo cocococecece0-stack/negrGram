@@ -1,3 +1,7 @@
+# 1.4.4 — Conversation recovery & update preview
+
+Implemented fixes for initial chat restoration, captioned attachments, profile drawer, real glass transparency and official update download. Local validation: TypeScript/Vite build, Vitest 96/96, full Playwright (including WebGL, GPU-disabled, responsive geometry and actual pixel comparison of glass settings), rustfmt, 21/21 isolated Rust tests, real pinned TDLib 1.8.72 JSON parser (caption and album) and offline session tests passed. Full Tauri desktop packaging remains pending final CI; real Telegram restart and actual OS upgrade must be checked on devices.
+
 # negrGram Ultimate — статус реализации
 
 **Кандидат 1.4.3, ветка `proxy-update` поверх Ultimate 1.4.2 Preview.** Основа — выпущенный 1.3.0,

@@ -8,6 +8,28 @@ use serde_json::json;
 use std::{path::PathBuf, sync::mpsc::Receiver};
 use tauri::AppHandle;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+// updateNewChat is also the initial snapshot when TDLib replays its cached
+// chats after a process restart. Keep its positions (including 64-bit order
+// strings); waiting for a later updateChatPosition leaves restored chats hidden.
+fn chat_snapshot(m: &Json) -> Json {
+    json!({"@type":"chat","id":m["id"],"title":m["title"],"positions":m["positions"],"draft_message":m["draft_message"],"type":m["type"],"has_protected_content":m["has_protected_content"],"message_auto_delete_time":m["message_auto_delete_time"],"photo":m["photo"],"last_read_outbox_message_id":m["last_read_outbox_message_id"],"notification_settings":m["notification_settings"],"unread_count":m["unread_count"],"last_message":m["last_message"]})
+}
+#[cfg(test)]
+mod chat_restore_tests {
+    use super::*;
+    #[test]
+    fn restored_chat_preserves_folder_positions_and_last_message() {
+        let positions = json!([{"list":{"@type":"chatListMain"},"order":"9223372036854775800","is_pinned":true},
+            {"list":{"@type":"chatListFolder","chat_folder_id":4},"order":"8712345678901234567","is_pinned":false}]);
+        let message = json!({"@type":"message","chat_id":12,"id":123,"content":{"@type":"messageText","text":{"text":"existing chat"}}});
+        let raw = json!({"id":12,"title":"Saved chat","positions":positions,"last_message":message,"draft_message":{"input_message_text":{"text":{"text":"draft"}}}});
+        let snapshot = chat_snapshot(&raw);
+        assert_eq!(snapshot["positions"], positions);
+        assert_eq!(snapshot["last_message"], message);
+        assert_eq!(snapshot["draft_message"], raw["draft_message"]);
+        assert_eq!(snapshot["id"], 12);
+    }
+}
 pub fn worker(
     app: &AppHandle,
     root: PathBuf,
@@ -179,7 +201,7 @@ pub fn worker(
                             s["archiveAntiEdit"] != false,
                         )?;
                     }
-                    v = json!({"@type":"chat","id":chat,"title":m["title"],"positions":m["positions"],"draft_message":m["draft_message"],"type":m["type"],"has_protected_content":m["has_protected_content"],"message_auto_delete_time":m["message_auto_delete_time"],"photo":m["photo"],"last_read_outbox_message_id":m["last_read_outbox_message_id"],"notification_settings":m["notification_settings"],"unread_count":m["unread_count"],"last_message":m["last_message"]});
+                    v = chat_snapshot(m);
                 }
                 "messages" | "foundChatMessages" | "foundMessages" => {
                     for m in v["messages"].as_array().into_iter().flatten() {

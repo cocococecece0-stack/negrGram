@@ -82,6 +82,7 @@ interface State {
   groupDetails: TD;
   notificationScopes: TD;
   messages: TD[];
+  historyState: "idle" | "loading" | "ready" | "empty" | "error";
   current: number;
   modal: string;
   history: TD[];
@@ -125,6 +126,7 @@ export const useAppStore = create<State>(() => ({
   groupDetails: {},
   notificationScopes: {},
   messages: [],
+  historyState: "idle",
   current: 0,
   modal: "",
   history: [],
@@ -204,6 +206,8 @@ export async function switchAccount(slot: number) {
   outgoing.clear();
   positions.clear();
   pendingPages.clear();
+  cancelHistory();
+  listLoads.clear();
   // Retire local drafts, auth attempts, account data and files. Keep the
   // transition screen visible until the replacement process boots.
   set({ ...useAppStore.getInitialState(), switching: slot }, true);
@@ -318,15 +322,60 @@ export function configure(patch: TD) {
   set({ settings });
   td("settings", { value: settings });
 }
-export function older(from_message_id = 0) {
+// One bounded initial-history request chain per selected chat. TDLib can return
+// an empty cached page before its cloud connection is restored on relaunch.
+let historyRun=0, historyTimer:ReturnType<typeof setTimeout>|undefined, historyAttempts=0;
+function cancelHistory() {
+  historyRun++; historyAttempts=0; clearTimeout(historyTimer);historyTimer=undefined;
+}
+function settleInitial(run:number, status:"ready"|"empty"|"error") {
+  if(run!==historyRun)return;
+  clearTimeout(historyTimer);historyTimer=undefined;
+  set({historyState:status});
+}
+function retryInitialHistory(chatId:number,run:number,failed=false) {
+  const s=get();
+  if(run!==historyRun || s.current!==chatId)return;
+  // A returned ordinary message proves that the history is available. Preserve
+  // any existing messages throughout refresh and errors.
+  if(s.messages.some(m=>m.chat_id===chatId&&!m.deleted_at)) {settleInitial(run,"ready");return;}
+  if(historyAttempts>=3){settleInitial(run,failed?"error":"empty");return;}
+  const pause=[500,1500,4000][historyAttempts++];
+  clearTimeout(historyTimer);
+  const session=currentSession();
+  historyTimer=setTimeout(()=>{
+    if(run!==historyRun || get().current!==chatId || get().security.locked || get().switching!==null || !sameSession(session,currentSession())) return;
+    if(get().messages.some(m=>m.chat_id===chatId&&!m.deleted_at)){settleInitial(run,"ready");return;}
+    older(0,true);
+  },pause);
+}
+export function older(from_message_id = 0, retry = false) {
   const chat_id = get().current;
+  if(!chat_id)return;
+  if(!from_message_id) {
+    if(!retry)cancelHistory();
+    else {clearTimeout(historyTimer);historyTimer=undefined;}
+    set({historyState:"loading"});
+  }
+  const run=historyRun;
   td("getChatHistory", {
     chat_id,
     from_message_id,
     offset: 0,
     limit: 60,
-    "@extra": { chat_id },
+    only_local: false,
+    "@extra": { chat_id, action: from_message_id ? "historyOlder" : "historyInitial", historyRun:run },
+  }, e=>{
+    if(!from_message_id)retryInitialHistory(chat_id,run,true);
+    else if(get().current===chat_id)set({error:String(e)});
   });
+  if(!from_message_id && get().historyState==="loading" && !historyTimer) {
+    const session=currentSession();
+    historyTimer=setTimeout(()=>{
+      if(run===historyRun&&sameSession(session,currentSession())&&get().current===chat_id&&!get().security.locked&&get().switching===null)
+        retryInitialHistory(chat_id,run,true);
+    },15000);
+  }
   td("archive", {
     chat_id,
     ...(from_message_id ? { message_id: from_message_id } : {}),
@@ -360,6 +409,8 @@ export function jump(m: TD) {
 export const positions = new Map<number, number>();
 export function select(current: number) {
   const anchor = positions.get(current);
+  if (get().current===current) { set({query:"",results:[],find:false}); older(); return; }
+  cancelHistory();
 
   set({
     current,
@@ -369,6 +420,7 @@ export function select(current: number) {
     editing: undefined,
     target: anchor,
     messages: [],
+    historyState: "loading",
     query: "",
     results: [],
   });
@@ -424,9 +476,31 @@ function chat(id: number, patch: TD) {
     chats: { ...s.chats, [id]: { ...s.chats[id], ...patch, id } },
   }));
 }
+function listToken(list: TD) {
+  return list["@type"] === "chatListFolder"
+    ? { action: "loadFolder", chat_id: Number(list.chat_folder_id) }
+    : list["@type"] === "chatListArchive" ? "loadArchive" : "loadMain";
+}
+function refreshList(list: TD) {
+  td("getChats", { chat_list: list, limit: 100, "@extra":
+    list.chat_folder_id === undefined ? "refreshChats" : list.chat_folder_id });
+}
+const listLoads=new Map<string,number>();
 export function load(chat_list: TD = { "@type": "chatListMain" }) {
-  td("loadChats", { chat_list, limit: 100, "@extra": "load" });
-  td("getChats", { chat_list, limit: 100, "@extra": chat_list.chat_folder_id });
+  // Fetch cached IDs immediately, then refresh again when TDLib finishes loading.
+  // Initial responses can come before the server has restored its chat list.
+  const key=JSON.stringify(chat_list), now=Date.now();
+  if(now-(listLoads.get(key)??0)<800)return;
+  listLoads.set(key,now);
+  if(listLoads.size>64)listLoads.delete(listLoads.keys().next().value!);
+  refreshList(chat_list);
+  td("loadChats", { chat_list, limit: 100, "@extra": listToken(chat_list) });
+}
+function loadedList(extra: TD | string | undefined) {
+  if (extra === "loadMain") return {"@type":"chatListMain"};
+  if (extra === "loadArchive") return {"@type":"chatListArchive"};
+  if (extra && typeof extra === "object" && extra.action === "loadFolder" && Number.isInteger(extra.chat_id))
+    return {"@type":"chatListFolder",chat_folder_id:extra.chat_id};
 }
 function event(v: TD) {
   if (consumeProxyResult(v)) return;
@@ -491,7 +565,7 @@ function event(v: TD) {
               : "Подключение…",
       });
       if (state === "connectionStateReady" && s.network && s.auth === "Ready") {
-        load();
+        listLoads.clear();load();
         if (s.current) older();
       }
       break;
@@ -522,7 +596,21 @@ function event(v: TD) {
       if (v.poster_chat_id === s.viewer) set({ story: v });
       break;
 
+    case "ok": {
+      const list=loadedList(v["@extra"]);
+      if(list)refreshList(list);
+      break;
+    }
     case "error":
+      if (loadedList(v["@extra"])) {
+        refreshList(loadedList(v["@extra"])!);
+        if(v.code!==404) set({error:String(v.message||"Не удалось обновить чаты")});
+        break;
+      }
+      if(v["@extra"]?.action==="historyInitial") {
+        retryInitialHistory(v["@extra"].chat_id, v["@extra"].historyRun, true);
+        break;
+      }
       if(v["@extra"]?.contacts || v["@extra"]?.openCommand) {
         if(s.modal==="commands" && v["@extra"]?.openCommand===s.commandToken)
           set({error:String(v.message||"Telegram search failed")});
@@ -556,7 +644,7 @@ function event(v: TD) {
       if (s.auth === auth) break;
       set({ auth, authPending: null, error: "" });
       if (auth === "Ready") {
-        load();
+        listLoads.clear(); load();
         td("loadActiveStories", {
           story_list: { "@type": "storyListMain" },
           "@extra": "load",
@@ -671,7 +759,12 @@ function event(v: TD) {
         if(s.modal==="commands" && s.commandToken===v["@extra"].contacts) for(const chat_id of (v.chat_ids||[]).slice(0,20)) if(!s.chats[chat_id]?.title) td("getChat",{chat_id});
         break;
       }
-      if (v["@extra"] === "refreshChats") {for(const chat_id of v.chat_ids || []) td("getChat",{chat_id});break;}
+      if (v["@extra"] === "refreshChats" || typeof v["@extra"] === "number" || !v["@extra"]) {
+        for(const chat_id of v.chat_ids || [])
+          if(Number.isSafeInteger(chat_id) && chat_id!==0 && (v["@extra"]==="refreshChats" || !s.chats[chat_id]?.title))
+            td("getChat",{chat_id});
+      }
+      if (v["@extra"] === "refreshChats") break;
       if (v["@extra"])
         set({
           folders: s.folders.map((f) =>
@@ -688,12 +781,20 @@ function event(v: TD) {
         if (v["@extra"] === "jump") jump(v);
       }
       break;
-    case "messages":
-      if (active || v["@extra"]?.chat_id === s.current) {
-        merge(v.messages);
-
+    case "messages": {
+      const extra=v["@extra"];
+      if (active || extra?.chat_id === s.current) {
+        const initial=extra?.action==="historyInitial";
+        if(initial && extra.historyRun!==historyRun)break;
+        if(extra?.action==="historyOlder" && extra.historyRun!==historyRun)break;
+        merge(Array.isArray(v.messages) ? v.messages : []);
+        if(initial) {
+          if(v.messages?.length)settleInitial(historyRun,"ready");
+          else retryInitialHistory(s.current,historyRun);
+        }
       }
       break;
+    }
     case "archive":
       if (active) merge(v.items);
       break;
@@ -783,7 +884,7 @@ function event(v: TD) {
   }
 }
 useAppStore.subscribe((s,p)=>{if(s.split&&(s.security.locked||s.switching!==null||s.current===s.split.chat||s.security.generation!==p.security.generation))set({split:null});});
-useAppStore.subscribe((s, p) => { if ((s.security.locked && !p.security.locked) || s.security.generation !== p.security.generation || s.switching !== p.switching) { cancelActions(); cancelProxyRequests(); cancelLookups(); } });
+useAppStore.subscribe((s, p) => { if ((s.security.locked && !p.security.locked) || s.security.generation !== p.security.generation || s.switching !== p.switching) { cancelHistory();listLoads.clear();cancelActions(); cancelProxyRequests(); cancelLookups(); } });
 let started = false;
 async function start(session: Session) {
   if (started) return;

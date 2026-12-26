@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, Send, X } from "lucide-react";
 import { sendAttachment } from "../store/attachments";
-import { get } from "../store/useAppStore";
+import { get, draft, useAppStore } from "../store/useAppStore";
 import { useClientLabels } from "./clientLabels";
 
 const isPhoto = (file: File) => /^(image\/(png|jpeg|webp))$/i.test(file.type);
-export default function AttachmentDraft({ chat }: { chat: number }) {
+export default function AttachmentDraft({
+  chat,
+  onPending,
+}: {
+  chat: number;
+  onPending: (value: boolean) => void;
+}) {
   const label = useClientLabels();
+  const caption = useAppStore((s) => s.drafts[chat] || "");
   const [files, queue] = useState<File[]>([]),
     [url, preview] = useState("");
   const [asFile, asDocument] = useState(false),
@@ -17,6 +24,14 @@ export default function AttachmentDraft({ chat }: { chat: number }) {
     queued = useRef(0);
   const [limited, limitNotice] = useState(false);
   const file = files[0];
+  const captionInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    onPending(files.length > 0);
+  }, [files.length, onPending]);
+  useEffect(() => {
+    if (file) captionInput.current?.focus();
+  }, [file]);
+
   useEffect(() => {
     active.current = true;
     const accepts = () => {
@@ -47,7 +62,7 @@ export default function AttachmentDraft({ chat }: { chat: number }) {
       const el = e.target instanceof Element ? e.target : undefined;
       if (
         el?.closest("input,textarea,[contenteditable=true]") &&
-        !el.closest(".composer")
+        !el.closest(".composer,.attachment-draft")
       )
         return;
       if (
@@ -100,12 +115,21 @@ export default function AttachmentDraft({ chat }: { chat: number }) {
     queue((prev) => prev.slice(1));
   };
   async function send() {
-    if (inFlight.current || !file || get().current !== chat) return;
+    if (
+      inFlight.current ||
+      !file ||
+      caption.length > 1024 ||
+      get().current !== chat
+    )
+      return;
     inFlight.current = true;
     working(true);
     fail("");
     try {
-      await sendAttachment(file, chat, isPhoto(file) && !asFile);
+      await sendAttachment(file, chat, isPhoto(file) && !asFile, caption);
+      // Query validates the same account/session; clear the original chat's
+      // unchanged draft even if the user has opened another conversation.
+      if ((get().drafts[chat] || "") === caption) draft(chat, "");
       if (active.current) advance();
     } catch (e) {
       if (active.current) fail(String(e instanceof Error ? e.message : e));
@@ -145,10 +169,36 @@ export default function AttachmentDraft({ chat }: { chat: number }) {
           {label("asFile")}
         </label>
       )}
+      <textarea
+        ref={captionInput}
+        className="attachment-caption"
+        aria-label={label("caption")}
+        placeholder={label("caption")}
+        value={caption}
+        maxLength={caption.length > 1024 ? caption.length : 1024}
+        disabled={busy}
+        onChange={(e) => draft(chat, e.target.value)}
+        rows={1}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      {caption.length > 1024 && (
+        <small role="alert" className="caption-limit">
+          {label("captionLimit")}
+        </small>
+      )}
       <button disabled={busy} title={label("cancel")} onClick={advance}>
         <X size={17} />
       </button>
-      <button disabled={busy} className="primary" onClick={send}>
+      <button
+        disabled={busy || caption.length > 1024}
+        className="primary"
+        onClick={send}
+      >
         <Send size={16} />
         {label(busy ? "sending" : "send")}
       </button>

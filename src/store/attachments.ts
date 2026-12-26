@@ -1,9 +1,10 @@
 import { active,query,lookupEpoch } from "./lookup";
-import { useAppStore as store, type TD } from "./useAppStore";
+import { useAppStore as store, draft, type TD } from "./useAppStore";
 const MB=1024*1024;
-export async function sendAttachment(file:File,chatId:number,photo:boolean):Promise<void>{
+export async function sendAttachment(file:File,chatId:number,photo:boolean,caption=""):Promise<void>{
   const session=active(),epoch=lookupEpoch();
   if(!Number.isSafeInteger(chatId)||chatId===0||store.getState().current!==chatId)throw Error("Чат изменился");
+  if(caption.length>1024)throw Error("Подпись должна быть не длиннее 1024 символов");
   const limit=(photo?10:16)*MB;
   if(file.size===0||file.size>limit)throw Error(photo?"Фотография должна быть не больше 10 МБ":"Файл должен быть не больше 16 МБ. Для больших файлов используйте скрепку");
   const bytes=new Uint8Array(await file.arrayBuffer());
@@ -12,7 +13,23 @@ export async function sendAttachment(file:File,chatId:number,photo:boolean):Prom
   if(store.getState().current!==chatId)throw Error("Чат изменился");
   let plain="";
   for(let n=0;n<bytes.length;n+=8192)plain+=String.fromCharCode(...bytes.subarray(n,n+8192));
-  await query("pasteAttachment",{chat_id:chatId,name:file.name||(photo?"photo.png":"file"),data:btoa(plain),photo},session);
+  const result=await query("pasteAttachment",{chat_id:chatId,name:file.name||(photo?"photo.png":"file"),data:btoa(plain),photo,caption},session);
+  if(!["message","messages"].includes(result["@type"]))throw Error("Telegram не подтвердил отправку вложения");
+}
+let nativePicker=false;
+export async function chooseAttachment(chatId:number, photo:boolean) {
+  if(nativePicker)return;
+  const session=active(), epoch=lookupEpoch();
+  const s=store.getState(), caption=s.drafts[chatId]||"";
+  if(s.current!==chatId)throw Error("Чат изменился");
+  if(caption.length>1024)throw Error("Подпись должна быть не длиннее 1024 символов");
+  nativePicker=true;
+  try {
+    const result=await query("attach",{chat_id:chatId,photo,caption},session,600_000);
+    active(session);
+    if(epoch===lookupEpoch() && ["message","messages"].includes(result["@type"]) &&
+       store.getState().drafts[chatId]===caption) draft(chatId,"");
+  } finally {nativePicker=false;}
 }
 export type ShelfKind="sticker"|"animation";
 export async function getSavedMedia(kind:ShelfKind):Promise<TD[]> {

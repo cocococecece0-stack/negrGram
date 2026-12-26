@@ -1,3 +1,7 @@
+## negrGram 1.4.4 — Conversation recovery & update preview
+
+Bug-fix preview for `proxy-update`. See CHANGELOG. Use the official release only. The update workflow verifies the SHA-256 manifest and hands off to the OS installer; it does not guarantee a publisher signature. No account/session data migration is required. Real live-account and cross-platform update installation still need device testing.
+
 ## negrGram 1.4.3 — Media & Profiles Preview
 
 Предварительный выпуск по результатам пользовательского тестирования 1.4.2. Стабильный 1.3.0 остаётся без изменений.

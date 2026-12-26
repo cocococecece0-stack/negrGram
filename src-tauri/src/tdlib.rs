@@ -47,6 +47,7 @@ fn auth_request(
             "@type":"setTdlibParameters",
             "database_directory":root.join("db"),
             "files_directory":root.join("media"),
+            "use_file_database":true,
             "use_message_database":true,
             "use_chat_info_database":true,
             "api_id":input["id"], "api_hash":input["hash"],
@@ -122,8 +123,7 @@ pub fn run(
         &s,
         false,
     );
-    let mut voices: std::collections::HashMap<i64, Box<dyn std::any::Any>> =
-        std::collections::HashMap::new();
+    let mut uploads = crate::media_input::StagedUploads::<Box<dyn std::any::Any>>::default();
     let mut shelf = crate::media_input::Shelf::default();
     let mut seq = 0i64;
     let mut ready = false;
@@ -268,6 +268,11 @@ pub fn run(
                 }
                 "workspaceVault" | "timeline" | "archive" | "history" | "clear" => tx.send(q)?,
                 "voice" => {
+                    if uploads.full() {
+                        drop(g);
+                        session.failure(app, "Слишком много активных вложений")?;
+                        continue;
+                    }
                     use base64::{engine::general_purpose::STANDARD, Engine};
                     use std::io::Write;
                     let Ok(data) = STANDARD.decode(q["audio"].as_str().unwrap_or("")) else {
@@ -290,14 +295,21 @@ pub fn run(
                         &s,
                         false,
                     );
-                    voices.insert(-seq, Box::new(file));
+                    uploads.add(seq, Box::new(file));
                 }
                 "pasteAttachment" => {
+                    if uploads.full() {
+                        tx.send(json!({"@type":"error","message":"Слишком много активных вложений","@extra":q["@extra"]}))?;
+                        continue;
+                    }
                     use base64::{engine::general_purpose::STANDARD, Engine};
                     let stage = || -> Result<(tempfile::TempDir, Json), &'static str> {
                         let data = STANDARD
                             .decode(q["data"].as_str().unwrap_or(""))
                             .map_err(|_| "Некорректные данные")?;
+                        if !crate::media_input::valid_caption(&q["caption"]) {
+                            return Err("Подпись должна быть не длиннее 1024 символов");
+                        }
                         if data.is_empty() || data.len() > crate::media_input::MAX_BYTES {
                             return Err("Файл пустой или больше 16 МБ");
                         }
@@ -324,7 +336,14 @@ pub fn run(
                             .map_err(|_| "Не удалось подготовить вложение")?;
                         let path = dir.path().join(name);
                         std::fs::write(&path, data).map_err(|_| "Не удалось сохранить вложение")?;
-                        Ok((dir, crate::media_input::local(&path, photo)))
+                        Ok((
+                            dir,
+                            crate::media_input::local_with_caption(
+                                &path,
+                                photo,
+                                q["caption"].as_str().unwrap_or(""),
+                            ),
+                        ))
                     };
                     match stage() {
                         Ok((dir, content)) => {
@@ -336,7 +355,7 @@ pub fn run(
                                 &s,
                                 false,
                             );
-                            voices.insert(-seq, Box::new(dir));
+                            uploads.add(seq, Box::new(dir));
                         }
                         Err(msg) => {
                             tx.send(json!({"@type":"error","message":msg,"@extra":q["@extra"]}))?
@@ -363,23 +382,20 @@ pub fn run(
                         tx.send(json!({"@type":"error","message":"Элемент больше не доступен. Обновите список.","@extra":q["@extra"]}))?;
                     }
                 }
-                "attach" if flag(&q, "photo") => {
-                    photo_picker::choose(app, &session, id(&q["chat_id"]), ticket)
-                }
                 "attach" => {
-                    use tauri_plugin_dialog::DialogExt;
-                    let addr = app.state::<Client>().0.clone();
-                    let handle = app.clone();
-                    let picker_session = session.clone();
-                    app.dialog().file().pick_file(move |path| {
-                        let gate = handle.state::<super::security::Guard>();
-                        let g = gate.lock().unwrap();
-                        if g.check_epoch(&picker_session,ticket).is_err() { return; }
-                        let Some(p) = path.and_then(|p|p.into_path().ok()) else {return};
-                        let Ok(p)=crate::security::attachment(&g.base,&p) else {drop(g); let _=picker_session.failure(&handle,"Нельзя отправить файл приложения или сессии");return;};
-                        let content=crate::media_input::local(&p,false);
-                        let _=addr.send(json!({"@type":"sendMessage","@gateEpoch":ticket,"chat_id":q["chat_id"],"input_message_content":content}));
-                    });
+                    // The dialog callback revalidates the original session and
+                    // epoch before queueing an attachment. Never hold the gate
+                    // while opening the platform's file dialog.
+                    drop(g);
+                    photo_picker::choose(
+                        app,
+                        &session,
+                        id(&q["chat_id"]),
+                        ticket,
+                        flag(&q, "photo"),
+                        q["caption"].as_str().unwrap_or("").to_owned(),
+                        q["@extra"].clone(),
+                    );
                 }
                 "sendMessage"
                 | "sendMessageAlbum"
@@ -588,19 +604,7 @@ pub fn run(
         if v["@extra"]["lookup"].is_string() {
             shelf.observe(&v);
         }
-        if let Some(n) = v["@extra"]["voice"].as_i64() {
-            if let Some(file) = voices.remove(&-n) {
-                if kind(&v) == "message" {
-                    voices.insert(id(&v["id"]), file);
-                }
-            }
-        }
-        if matches!(
-            kind(&v),
-            "updateMessageSendSucceeded" | "updateMessageSendFailed"
-        ) {
-            voices.remove(&id(&v["old_message_id"]));
-        }
+        uploads.observe(&v);
         if v["@extra"]["logoutRequest"] == true {
             let gate = app.state::<crate::security::Guard>();
             let mut g = gate.lock().unwrap();
@@ -762,10 +766,6 @@ pub fn run(
                     );
                     presence = None;
                 }
-            }
-            "updateNewChat" => {
-                let c = &mut v["chat"];
-                c["positions"] = json!([]);
             }
             "updateOption" => continue,
             _ => (),

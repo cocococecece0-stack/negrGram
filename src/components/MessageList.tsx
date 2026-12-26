@@ -1,3 +1,4 @@
+import { chooseAttachment } from "../store/attachments";
 import { conversationPreview } from "../features/messages/preview";
 import { lang } from "../workspace/locale";
 import { localMessage, type MessageLabel } from "../features/messages/strings";
@@ -37,6 +38,7 @@ import {
 import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
 import { GoDown } from "./ConversationTools";
 import AttachmentDraft from "./AttachmentDraft";
+import { useClientLabels } from "./clientLabels";
 import { MediaShelf } from "./MediaShelf";
 import { Voice } from "./Voice";
 import {
@@ -70,6 +72,11 @@ function day(t: number, language: string) {
 }
 export default function MessageList() {
   const mt = useMessageText();
+  const label = useClientLabels();
+  const historyState = useApp((s) => s.historyState);
+  const [attachmentPending, pendingAttachment] = useState(false),
+    [pickerBusy, picking] = useState(false);
+  const pickerGuard = useRef(false);
   const language = useApp((s) => lang(s.settings.language));
   const reply = useApp((s) => s.reply),
     editing = useApp((s) => s.editing),
@@ -201,8 +208,23 @@ export default function MessageList() {
     else draft(chat_id, value);
     toggleEmoji(false);
   }
+  async function picker(photo: boolean) {
+    if (attachmentPending || pickerGuard.current) return;
+    pickerGuard.current = true;
+    picking(true);
+    try {
+      await chooseAttachment(chat_id, photo);
+    } catch (e) {
+      set({ error: String(e) });
+    } finally {
+      pickerGuard.current = false;
+      picking(false);
+    }
+  }
   function submit() {
     if (
+      attachmentPending ||
+      pickerGuard.current ||
       get().current !== chat_id ||
       get().switching !== null ||
       get().security.locked
@@ -299,9 +321,26 @@ export default function MessageList() {
           showDown(!bottom.current);
         }}
       >
-        <button className="mx-auto" onClick={() => older(messages[0]?.id)}>
-          {mt("Загрузить предыдущие")}
-        </button>
+        {messages.length > 0 ? (
+          <button className="mx-auto" onClick={() => older(messages[0]?.id)}>
+            {mt("Загрузить предыдущие")}
+          </button>
+        ) : (
+          <div className="history-state" role="status">
+            <span>
+              {label(
+                historyState === "loading" || historyState === "idle"
+                  ? "historyLoading"
+                  : historyState === "error"
+                    ? "historyUnavailable"
+                    : "historyEmpty",
+              )}
+            </span>
+            {historyState !== "loading" && historyState !== "idle" && (
+              <button onClick={() => older()}>{label("historyRetry")}</button>
+            )}
+          </div>
+        )}
         <div style={{ position: "relative", height: v.getTotalSize() }}>
           {v.getVirtualItems().map((i) => (
             <div
@@ -397,19 +436,28 @@ export default function MessageList() {
           ))}
         </div>
       )}
-      {!editing && <AttachmentDraft chat={chat_id} />}
-      <LiquidGlassPanel className="composer">
+      {!editing && (
+        <AttachmentDraft chat={chat_id} onPending={pendingAttachment} />
+      )}
+      <LiquidGlassPanel
+        className={
+          "composer" +
+          (attachmentPending && !editing ? " attachment-replaced" : "")
+        }
+      >
         {!editing && (
           <>
             <button
               title={mt("Файл")}
-              onClick={() => td("attach", { chat_id })}
+              disabled={pickerBusy}
+              onClick={() => void picker(false)}
             >
               <Paperclip />
             </button>
             <button
               title={mt("Фото")}
-              onClick={() => td("attach", { chat_id, photo: true })}
+              disabled={pickerBusy}
+              onClick={() => void picker(true)}
             >
               <Image />
             </button>
@@ -428,7 +476,7 @@ export default function MessageList() {
           maxLength={4096}
           placeholder={mt("Сообщение…")}
           value={text}
-          disabled={!!editing?.token}
+          disabled={pickerBusy || !!editing?.token}
           onChange={(e) => {
             const currentEdit = get().editing;
             if (currentEdit) {
@@ -503,12 +551,14 @@ export default function MessageList() {
             title={mt("Выбор эмодзи")}
           />
         )}
-        {!editing && !text.trim() && <Voice chat={chat_id} />}
+        {!editing && !text.trim() && !attachmentPending && !pickerBusy && (
+          <Voice chat={chat_id} />
+        )}
         {(editing || text.trim()) && (
           <button
             className="primary"
             title={editing ? mt("Сохранить правку") : mt("Отправить")}
-            disabled={!text.trim() || !!editing?.token}
+            disabled={pickerBusy || !text.trim() || !!editing?.token}
             onClick={submit}
           >
             {editing ? <Check /> : <Send />}

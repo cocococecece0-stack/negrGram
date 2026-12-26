@@ -10,6 +10,20 @@ module.exports = async function updatesUI(context) {
         original = core.invoke;
       window.updateCalls = [];
       core.invoke = async (name, args) => {
+        if (name === "check_update" || name === "download_update") {
+          window.updateCalls.push({ name, args });
+          if (name === "check_update")
+            return {
+              tag: "v9.9.9",
+              filename: "fixture.AppImage",
+              size: 1048576,
+            };
+          return {
+            filename: "fixture.AppImage",
+            sha256: "b".repeat(64),
+            matches: true,
+          };
+        }
         if (name === "open_releases" || name === "verify_installer") {
           window.updateCalls.push({ name, args });
           if (name === "verify_installer")
@@ -73,7 +87,25 @@ module.exports = async function updatesUI(context) {
         args: { session },
       })),
     );
-    assert.equal(await panel.getByRole("button").count(), 2);
+    await panel
+      .getByRole("button", { name: "Проверить обновление", exact: true })
+      .click();
+    await panel.getByText("Доступно обновление v9.9.9").waitFor();
+    assert.equal(
+      await page.evaluate(
+        () =>
+          window.updateCalls.filter((x) => x.name === "download_update").length,
+      ),
+      0,
+    );
+    await panel.getByRole("button", { name: /Обновить.*v9.9.9/ }).click();
+    await panel
+      .getByText("Проверенный файл обновления готов. Следуйте инструкциям ОС.")
+      .waitFor();
+    assert.deepEqual(await page.evaluate(() => window.updateCalls.slice(-2)), [
+      { name: "check_update", args: { session } },
+      { name: "download_update", args: { session, tag: "v9.9.9" } },
+    ]);
     console.log(
       "Updates: fixed native actions, session-only IPC, positive/negative checksum states and no auto-install passed",
     );

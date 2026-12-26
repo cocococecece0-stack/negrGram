@@ -13,8 +13,44 @@ module.exports = async function (context) {
   p.on("pageerror", (e) => errors.push(String(e)));
   try {
     await p.goto(process.env.UI_URL || "http://127.0.0.1:4296/");
+    // First history page after startup can be empty while TDLib syncs. No
+    // user data should be cleared, and a bounded retry should show the history.
+    await p.locator(".row").first().waitFor();
+    await p.evaluate(() => {
+      const core = window.__TAURI_INTERNALS__,
+        original = core.invoke;
+      window.historyCalls = 0;
+      core.invoke = (name, args) => {
+        const q = args?.q;
+        if (
+          name === "request" &&
+          q?.["@type"] === "getChatHistory" &&
+          q["@extra"]?.action === "historyInitial"
+        ) {
+          ++window.historyCalls;
+          if (window.historyCalls === 1) {
+            queueMicrotask(() =>
+              window.push({
+                "@type": "messages",
+                messages: [],
+                "@extra": q["@extra"],
+              }),
+            );
+            return Promise.resolve();
+          }
+        }
+        return original(name, args);
+      };
+    });
+    await p.locator(".row").first().click();
+    await p.getByText("Загружаем историю Telegram…").waitFor();
+    await p.locator(".bubble").first().waitFor();
+    assert.ok(await p.evaluate(() => window.historyCalls >= 2));
+    const firstText = await p.locator(".bubble").first().textContent();
     await p.locator(".row").first().click();
     await p.locator(".bubble").first().waitFor();
+    assert.equal(await p.locator(".bubble").first().textContent(), firstText);
+
     await p.evaluate(
       ({ ogg }) => {
         window.probes = [];
@@ -55,6 +91,7 @@ module.exports = async function (context) {
               id: q.file_id,
               name: q.name,
               photo: q.photo,
+              caption: q.caption,
             });
             const replies = {
               getChat: {
@@ -98,7 +135,12 @@ module.exports = async function (context) {
               pasteAttachment: { "@type": "message", id: 90 },
               sendShelfItem: { "@type": "message", id: 91 },
             };
-            const result = replies[q["@type"]];
+            const result =
+              q["@type"] === "pasteAttachment" && window.rejectPaste
+                ? { "@type": "error", message: "fixture rejected attachment" }
+                : q["@type"] === "attach"
+                  ? { "@type": "attachmentCancelled" }
+                  : replies[q["@type"]];
             if (!result) throw Error("Unexpected request " + q["@type"]);
             queueMicrotask(() =>
               window.push({ ...result, "@extra": q["@extra"] }),
@@ -125,6 +167,96 @@ module.exports = async function (context) {
       path: out + "/profile-fixture.png",
       animations: "disabled",
     });
+    await p.keyboard.press("Escape");
+    // Verify the modal itself inherits the slider (it used to be forced
+    // to 97% opacity). Check composed CSS as well as the root custom property.
+    await p.locator(".custom").click();
+    const studio = p.locator(".panel.style");
+    await studio.getByRole("button", { name: "Прилив", exact: true }).click();
+    await studio.getByRole("tab", { name: "Стекло", exact: true }).click();
+    const alpha = studio.getByRole("slider", { name: "Прозрачность панелей" });
+    const blur = studio.getByRole("slider", { name: "Размытие панелей" });
+    const previous = await alpha.inputValue(),
+      previousBlur = await blur.inputValue();
+    const panelColor = () =>
+      studio.evaluate((el) => getComputedStyle(el).backgroundColor);
+    await blur.fill("22");
+    await alpha.fill("10");
+    await p.waitForFunction(
+      () =>
+        getComputedStyle(document.documentElement)
+          .getPropertyValue("--alpha")
+          .trim() === "0.9",
+    );
+    const before = await panelColor();
+    const opaque = await studio.screenshot({
+      animations: "disabled",
+      scale: "css",
+    });
+    await alpha.fill("48");
+    await p.waitForFunction(
+      () =>
+        getComputedStyle(document.documentElement)
+          .getPropertyValue("--alpha")
+          .trim() === "0.52",
+    );
+    const after = await panelColor();
+    assert.notEqual(
+      after,
+      before,
+      "modal background must follow the glass transparency slider",
+    );
+    const transparent = await studio.screenshot({
+      animations: "disabled",
+      scale: "css",
+    });
+    const diff = await p.evaluate(
+      async ([a, b]) => {
+        const read = async (raw) => {
+          const bitmap = await createImageBitmap(
+            new Blob([Uint8Array.from(atob(raw), (c) => c.charCodeAt(0))], {
+              type: "image/png",
+            }),
+          );
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 1;
+          const ctx = canvas.getContext("2d");
+          // Sample an empty margin in the modal body, not the slider handle
+          // or numerical value which necessarily changes with the control.
+          ctx.drawImage(
+            bitmap,
+            8,
+            Math.floor(bitmap.height * 0.38),
+            12,
+            24,
+            0,
+            0,
+            1,
+            1,
+          );
+          bitmap.close();
+          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        const [x, y] = await Promise.all([read(a), read(b)]);
+        return x.reduce((sum, n, i) => sum + Math.abs(n - y[i]), 0);
+      },
+      [opaque.toString("base64"), transparent.toString("base64")],
+    );
+    assert.ok(
+      diff > 3,
+      "actual rendered glass color changes as opacity changes, diff=" + diff,
+    );
+    await p.mouse.move(0, 0);
+    await p.screenshot({
+      path: out + "/glass-fixture.png",
+      animations: "disabled",
+    });
+    await alpha.fill(previous);
+    await blur.fill(previousBlur);
+    await studio.getByRole("tab", { name: "Палитра", exact: true }).click();
+    await studio
+      .getByRole("button", { name: "Однотонные", exact: true })
+      .click();
     await p.keyboard.press("Escape");
     const prevented = await p
       .locator(".rail")
@@ -172,8 +304,18 @@ module.exports = async function (context) {
               }),
         );
       }, kind);
+    await p.locator(".composer textarea").fill("Текст вместе с фото");
     await paste("paste");
     await p.locator(".attachment-draft img").waitFor();
+    assert.equal(
+      await p.locator(".attachment-caption").inputValue(),
+      "Текст вместе с фото",
+    );
+    assert.equal(
+      await p.locator(".composer textarea").isVisible(),
+      false,
+      "do not allow sending a detached text message",
+    );
     assert.equal(
       await p.evaluate(() =>
         window.probes.some((q) => q.type === "pasteAttachment"),
@@ -184,17 +326,45 @@ module.exports = async function (context) {
       path: out + "/clipboard-fixture.png",
       animations: "disabled",
     });
-    await p.locator(".attachment-draft").getByText("Отправить").click();
+    await p.evaluate(() => (window.rejectPaste = true));
+    await p.locator(".attachment-caption").press("Enter");
+    await p
+      .locator(".attachment-draft")
+      .getByText(/fixture rejected attachment/)
+      .waitFor();
+    assert.equal(
+      await p.locator(".attachment-caption").inputValue(),
+      "Текст вместе с фото",
+    );
+    await p.evaluate(() => (window.rejectPaste = false));
+    await p
+      .locator(".attachment-draft")
+      .getByRole("button", { name: "Отправить", exact: true })
+      .click();
     await p.locator(".attachment-draft").waitFor({ state: "detached" });
+    assert.equal(await p.locator(".composer textarea").inputValue(), "");
     await paste("drop");
     await p.locator(".attachment-draft").getByText("dropped.bin").waitFor();
     await p.locator(".attachment-draft").getByTitle("Отмена").click();
     const captures = await p.evaluate(() =>
       window.probes.filter((q) => q.type === "pasteAttachment"),
     );
-    assert.equal(captures.length, 1);
+    assert.equal(captures.length, 2);
     assert.equal(captures[0].chat, 112);
     assert.equal(captures[0].photo, true);
+    assert.ok(captures.every((x) => x.caption === "Текст вместе с фото"));
+    await p.locator(".composer textarea").fill("Сохранить черновик");
+    await p.getByTitle("Фото", { exact: true }).click();
+    await p.waitForFunction(() =>
+      window.probes.some(
+        (x) => x.type === "attach" && x.caption === "Сохранить черновик",
+      ),
+    );
+    assert.equal(
+      await p.locator(".composer textarea").inputValue(),
+      "Сохранить черновик",
+    );
+    await p.locator(".composer textarea").fill("");
     await p.getByTitle("Эмодзи", { exact: true }).click();
     await p.getByRole("tab", { name: "GIF", exact: true }).click();
     await p

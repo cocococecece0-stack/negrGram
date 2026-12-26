@@ -257,6 +257,8 @@ fn main() {
             startup::startup,
             updates::open_releases,
             updates::verify_installer,
+            updates::check_update,
+            updates::download_update,
             vault::export_archive,
             request,
             start,

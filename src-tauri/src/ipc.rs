@@ -40,6 +40,7 @@ fn extra(v: &Json) -> bool {
                 && o.iter().all(|(k, v)| match k.as_str() {
                     "chat_id" => v.is_i64(),
                     "context" => v.is_boolean(),
+                    "historyRun" => int(v, 0, 9_007_199_254_740_991),
                     "sent" | "edit" | "auth" | "find" | "exportId" | "msgAction" | "lookup"
                     | "actionToken" | "contacts" | "openCommand" | "action" => short(v, 128),
                     _ => false,
@@ -96,6 +97,7 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
                     .as_str()
                     .is_some_and(crate::media_input::safe_name)
                 && q["photo"].is_boolean()
+                && crate::media_input::valid_caption(&q["caption"])
                 && short(&q["data"], crate::media_input::MAX_BYTES.div_ceil(3) * 4)
                 && !q["data"].as_str().unwrap_or("").is_empty();
             if !ok
@@ -106,7 +108,7 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
                 return Err(BAD.into());
             }
             return Ok(
-                json!({"@type":k,"chat_id":q["chat_id"],"name":q["name"],"photo":q["photo"],"data":q["data"],"@extra":q["@extra"]}),
+                json!({"@type":k,"chat_id":q["chat_id"],"name":q["name"],"photo":q["photo"],"data":q["data"],"caption":q["caption"],"@extra":q["@extra"]}),
             );
         }
         "sendShelfItem" => {
@@ -133,8 +135,18 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
             return Ok(json!({"@type":k,"is_attached":false,"@extra":q["@extra"]}))
         }
         "attach" => {
-            q["chat_id"].as_i64().is_some_and(|i| i != 0)
-                && (q["photo"].is_null() || q["photo"].is_boolean())
+            if !q["chat_id"]
+                .as_i64()
+                .is_some_and(|i| i != 0 && i.unsigned_abs() <= 9_007_199_254_740_991)
+                || !(q["photo"].is_null() || q["photo"].is_boolean())
+                || !crate::media_input::valid_caption(&q["caption"])
+            {
+                return Err(BAD.into());
+            }
+            return Ok(
+                json!({"@type":"attach","chat_id":q["chat_id"],"photo":q["photo"]==true,
+                "caption":q["caption"],"@extra":q["@extra"]}),
+            );
         }
         "getChatHistory" | "getChats" | "loadChats" | "searchChatMessages" | "searchContacts"
         | "searchMessages" | "searchChats" => {
@@ -198,6 +210,25 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_correlation_is_bounded_and_native_picker_keeps_caption() {
+        let q = json!({"@type":"getChatHistory","chat_id":17,"limit":50,"@extra":{"chat_id":17,"historyRun":9,"action":"historyInitial"}});
+        assert_eq!(validated(q.clone()).unwrap()["@extra"]["historyRun"], 9);
+        let mut too_large = q.clone();
+        too_large["@extra"]["historyRun"] = json!(9_007_199_254_740_992i64);
+        assert!(validated(too_large).is_err());
+        let mut negative = q;
+        negative["@extra"]["historyRun"] = json!(-1);
+        assert!(validated(negative).is_err());
+        let q = json!({"@type":"attach","chat_id":17,"photo":true,"caption":"Фото 📸","path":"/hidden/session","@extra":{"lookup":"request-1"}});
+        let clean = validated(q).unwrap();
+        assert_eq!(clean["caption"], "Фото 📸");
+        assert_eq!(clean["@extra"]["lookup"], "request-1");
+        assert!(clean.get("path").is_none());
+        let mut too_long = clean.clone();
+        too_long["caption"] = json!("😀".repeat(513));
+        assert!(validated(too_long).is_err());
+    }
     #[test]
     fn private_auth_and_files_do_not_cross_ipc() {
         for name in [
