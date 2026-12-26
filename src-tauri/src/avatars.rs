@@ -269,7 +269,12 @@ pub async fn avatar_data(
         // stale session results if switching occurs afterward.
         let base = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
         let root = media_root(&base, session.slot).map_err(|e| e.to_string())?;
-        Ok(image_data(&root, &path))
+        // TDLib classifies profile photos as Secure: with a separate files_directory
+        // the default home is db/profile_photos, not media. Never scope the entire db.
+        Ok(image_data(&root, &path).or_else(|| {
+            let leaf = crate::playback::leaf(&g.root, "db", "profile_photos")?;
+            image_data(&leaf, &path)
+        }))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -285,6 +290,26 @@ mod tests {
         }})
     }
 
+    #[test]
+    fn secure_avatar_cache_inside_db_is_readable_without_opening_db_or_another_slot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("one");
+        let other = tmp.path().join("two");
+        for p in [&root, &other] {
+            std::fs::create_dir_all(p.join("db/profile_photos")).unwrap();
+        }
+        for p in [
+            root.join("db/profile_photos/7.jpg"),
+            root.join("db/td.binlog"),
+            other.join("db/profile_photos/7.jpg"),
+        ] {
+            std::fs::write(&p, [0xff, 0xd8, 0xff, 0x00]).unwrap();
+        }
+        let leaf = crate::playback::leaf(&root, "db", "profile_photos").unwrap();
+        assert!(image_data(&leaf, &root.join("db/profile_photos/7.jpg")).is_some());
+        assert!(image_data(&leaf, &root.join("db/td.binlog")).is_none());
+        assert!(image_data(&leaf, &other.join("db/profile_photos/7.jpg")).is_none());
+    }
     #[test]
     fn chat_and_user_photo_updates_share_download_and_prefer_small() {
         let mut f = Files::default();

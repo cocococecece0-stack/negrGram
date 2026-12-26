@@ -48,6 +48,7 @@ jobs:
           PY
       - run: python3 tests/tdjson-offline.py
       - run: python3 tests/proxy-tdjson.py
+      - run: python3 tests/media-tdjson.py
       - run: npm test
       - run: npm run build
       - run: bash tests/ui.sh

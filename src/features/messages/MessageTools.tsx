@@ -55,6 +55,7 @@ export function MessageTools({ tool, close, change, choose, clear }: Props) {
   };
 
   const dialog = useRef<HTMLDialogElement>(null);
+  const quoteSource = useRef<HTMLTextAreaElement>(null);
   const current = useApp((s) => s.current),
     chat = useApp((s) => s.chats[current]),
     chats = useApp((s) => s.chats);
@@ -76,6 +77,28 @@ export function MessageTools({ tool, close, change, choose, clear }: Props) {
     el.showModal();
     return () => el.close();
   }, []);
+  // A useful default means quoting does not depend on the WebView dispatching
+  // a synthetic select event from a read-only textarea. Manual selections are
+  // still live, including keyboard, mouse and accessibility selection changes.
+  useEffect(() => {
+    if (tool.type !== "quote" || !src?.text || !quoteSource.current) return;
+    const el = quoteSource.current;
+    let end = Math.min(src.text.length, 1024);
+    if (/[\uD800-\uDBFF]$/.test(src.text.slice(0, end))) end--;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(0, end);
+    selectRange([0, end]);
+    const sync = () => {
+      const start = el.selectionStart, finish = el.selectionEnd;
+      selectRange(prev => prev[0] === start && prev[1] === finish ? prev : [start, finish]);
+    };
+    el.addEventListener("selectionchange", sync);
+    document.addEventListener("selectionchange", sync);
+    return () => {
+      el.removeEventListener("selectionchange", sync);
+      document.removeEventListener("selectionchange", sync);
+    };
+  }, [tool.type, m?.id, src?.text]);
   const valid = !!m && !ephemeral(m);
   useEffect(() => {
     if (!valid) closeRef.current();
@@ -208,20 +231,19 @@ export function MessageTools({ tool, close, change, choose, clear }: Props) {
           </label>
           <textarea
             id="quote-source"
+            ref={quoteSource}
             readOnly
             value={src.text}
-            onSelect={(e) =>
-              selectRange([
-                e.currentTarget.selectionStart,
-                e.currentTarget.selectionEnd,
-              ])
-            }
+            onSelect={(e) => selectRange([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
+            onPointerUp={(e) => selectRange([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
+            onKeyUp={(e) => selectRange([e.currentTarget.selectionStart, e.currentTarget.selectionEnd])}
           />
           <button
             className="msg-confirm"
             disabled={!quoteAt(src, ...range)}
             onClick={() => {
-              const quote = quoteAt(src, ...range);
+              const el = quoteSource.current;
+              const quote = quoteAt(src, ...(el ? [el.selectionStart, el.selectionEnd] as [number, number] : range));
               if (!quote || get().editing?.token) return;
               set({
                 reply: { ...m, composerQuote: quote },

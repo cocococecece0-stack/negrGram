@@ -228,7 +228,11 @@ pub fn worker(
                     } else {
                         &v
                     };
+                    let usernames = u["usernames"].clone();
                     v = json!({"@type":"user","id":u["id"],"first_name":u["first_name"],"last_name":u["last_name"],"profile_photo":u["profile_photo"],"status":u["status"],"type":u["type"],"verification_status":u["verification_status"],"is_verified":u["is_verified"],"@extra":v["@extra"]});
+                    if v["@extra"]["lookup"].is_string() {
+                        v["usernames"] = usernames;
+                    }
                 }
                 _ => (),
             }

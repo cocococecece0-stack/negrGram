@@ -33,8 +33,13 @@ function useAttachment(m: TD, auto = false) {
     f,
     !m.saved &&
       (auto ||
-        (!!c.photo &&
+        (!!(c.photo || c.voice_note) &&
           Math.max(f?.size || 0, f?.expected_size || 0) <= 5 * 1024 * 1024)),
+    c.voice_note
+      ? "audio/ogg"
+      : c.video || c.video_note
+        ? "video/mp4"
+        : undefined,
   );
   const [archived, show] = useState("");
   useEffect(() => {

@@ -3,7 +3,9 @@ import { useRef, useState, useEffect } from "react";
 import { Mic, Pause, Play, Send, Square, X } from "lucide-react";
 import Recorder from "opus-recorder";
 import encoderPath from "opus-recorder/dist/encoderWorker.min.js?url";
-import { td, set } from "../store/useAppStore";
+import { useClientLabels } from "./clientLabels";
+import { sameSession, sessionOf } from "../store/session";
+import { td, set, get } from "../store/useAppStore";
 const clock = (t: number) =>
   Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
 export function Player({
@@ -19,10 +21,90 @@ export function Player({
 }) {
   const mt = useMessageText();
   const ref = useRef<HTMLMediaElement | null>(null);
+  const label = useClientLabels();
   const Media = circle ? "video" : "audio";
   const [pos, seek] = useState(0),
     [playing, play] = useState(false),
     [speed, rate] = useState(1);
+  const [fallback, converted] = useState(""),
+    [failed, fail] = useState(false),
+    [busy, loading] = useState(false);
+  const job = useRef<AbortController | null>(null),
+    object = useRef("");
+  useEffect(() => {
+    converted("");
+    fail(false);
+    loading(false);
+    seek(0);
+    play(false);
+    return () => {
+      job.current?.abort();
+      job.current = null;
+      if (object.current) {
+        URL.revokeObjectURL(object.current);
+        object.current = "";
+      }
+    };
+  }, [url]);
+  // Let React commit the new src *before* calling play(). An imperative src
+  // assignment followed by a render can reload the resource mid-play in WebView2.
+  useEffect(() => {
+    if (!fallback || !ref.current || fallback !== object.current) return;
+    let live = true;
+    ref.current.play().catch((e: unknown) => {
+      if (
+        live &&
+        !(
+          e instanceof DOMException &&
+          ["NotAllowedError", "AbortError"].includes(e.name)
+        )
+      )
+        fail(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [fallback]);
+  async function start() {
+    const a = ref.current;
+    if (!a || job.current) return;
+    if (playing) {
+      a.pause();
+      return;
+    }
+    fail(false);
+    try {
+      await a.play();
+      return;
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
+      if (
+        circle ||
+        fallback ||
+        (e instanceof DOMException && e.name === "NotAllowedError")
+      ) {
+        fail(true);
+        return;
+      }
+    }
+    const controller = new AbortController();
+    job.current = controller;
+    loading(true);
+    try {
+      const { decodeVoice } = await import("./opusFallback");
+      const bytes = await decodeVoice(url, controller.signal);
+      if (controller.signal.aborted) return;
+      object.current = URL.createObjectURL(bytes);
+      converted(object.current);
+    } catch {
+      if (!controller.signal.aborted) fail(true);
+    } finally {
+      if (job.current === controller) {
+        job.current = null;
+        loading(false);
+      }
+    }
+  }
   return (
     <div className="player">
       <Media
@@ -31,24 +113,24 @@ export function Player({
         ref={(el) => {
           ref.current = el;
         }}
-        src={url}
+        preload="metadata"
+        src={fallback || url}
         onTimeUpdate={(e) => seek(e.currentTarget.currentTime)}
         onPlaying={() => {
           play(true);
           onPlay?.();
         }}
+        onEnded={() => {
+          play(false);
+          seek(0);
+        }}
         onPause={() => play(false)}
       />
       <button
         title={playing ? mt("Пауза") : mt("Воспроизвести")}
-        onClick={() => {
-          let a = ref.current!;
-          if (playing) a.pause();
-          else
-            a.play().catch(() =>
-              set({ error: mt("Не удалось воспроизвести запись") }),
-            );
-        }}
+        aria-busy={busy}
+        disabled={busy}
+        onClick={start}
       >
         {playing ? <Pause /> : <Play />}
       </button>
@@ -60,11 +142,20 @@ export function Player({
         step={0.05}
         value={pos}
         onChange={(e) => {
-          ref.current!.currentTime = +e.target.value;
+          if (!ref.current || !Number.isFinite(ref.current.duration)) return;
+          ref.current.currentTime = +e.target.value;
           seek(+e.target.value);
         }}
       />
-      <small>{clock(pos || seconds)}</small>
+      <small>
+        {clock(pos)} / {clock(seconds || 0)}
+      </small>
+      {busy && <small role="status">{label("loading")}</small>}
+      {failed && (
+        <small className="player-error" role="status">
+          {label("playback")}
+        </small>
+      )}
       <button
         onClick={() => {
           let next = speed === 2 ? 1 : speed + 0.5;
@@ -83,6 +174,8 @@ export function Voice({ chat }: { chat: number }) {
     timer = useRef(0),
     begin = useRef(0),
     held = useRef(0);
+  const mounted = useRef(true),
+    sending = useRef(false);
   const [stage, change] = useState("idle"),
     [time, elapsed] = useState(0),
     [clip, preview] = useState<Blob>(),
@@ -99,7 +192,13 @@ export function Voice({ chat }: { chat: number }) {
       });
     }
   }
-  useEffect(() => dispose, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      dispose();
+    };
+  }, []);
   useEffect(() => {
     if (clip) {
       const u = URL.createObjectURL(clip);
@@ -167,13 +266,45 @@ export function Voice({ chat }: { chat: number }) {
     }
   }
   async function send() {
-    if (!clip) return;
-    const data = new Uint8Array(await clip.arrayBuffer());
-    let raw = "";
-    for (let i = 0; i < data.length; i += 8192)
-      raw += String.fromCharCode(...data.subarray(i, i + 8192));
-    await td("voice", { audio: btoa(raw), duration: time, chat_id: chat });
-    reset();
+    if (!clip || sending.current || get().current !== chat) return;
+    const source = sessionOf(get().security);
+    if (!source) return;
+    sending.current = true;
+    change("sending");
+    try {
+      const data = new Uint8Array(await clip.arrayBuffer());
+      if (
+        !mounted.current ||
+        !sameSession(source, sessionOf(get().security)) ||
+        get().current !== chat ||
+        get().switching !== null ||
+        get().security.locked
+      )
+        return;
+      let raw = "";
+      for (let i = 0; i < data.length; i += 8192)
+        raw += String.fromCharCode(...data.subarray(i, i + 8192));
+      let rejected = false;
+      await td(
+        "voice",
+        { audio: btoa(raw), duration: time, chat_id: chat },
+        (error) => {
+          rejected = true;
+          set({ error: String(error) });
+        },
+      );
+      if (mounted.current) {
+        if (rejected) change("preview");
+        else reset();
+      }
+    } catch (e) {
+      if (mounted.current) {
+        change("preview");
+        set({ error: String(e) });
+      }
+    } finally {
+      sending.current = false;
+    }
   }
   return (
     <>
@@ -205,6 +336,7 @@ export function Voice({ chat }: { chat: number }) {
               <Player url={url} seconds={time} />
               <button
                 className="primary"
+                disabled={stage === "sending"}
                 title={mt("Отправить голосовое")}
                 onClick={send}
               >

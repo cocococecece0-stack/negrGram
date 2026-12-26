@@ -36,6 +36,8 @@ import {
 } from "../features/messages/text";
 import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
 import { GoDown } from "./ConversationTools";
+import AttachmentDraft from "./AttachmentDraft";
+import { MediaShelf } from "./MediaShelf";
 import { Voice } from "./Voice";
 import {
   positions,
@@ -395,6 +397,7 @@ export default function MessageList() {
           ))}
         </div>
       )}
+      {!editing && <AttachmentDraft chat={chat_id} />}
       <LiquidGlassPanel className="composer">
         {!editing && (
           <>
@@ -492,46 +495,13 @@ export default function MessageList() {
           <Smile />
         </button>
         {emojiOpen && (
-          <div
-            className="emoji-picker"
-            role="group"
-            aria-label={mt("Выбор эмодзи")}
-          >
-            {[
-              "😀",
-              "😂",
-              "😊",
-              "🥰",
-              "😍",
-              "😎",
-              "🤔",
-              "😅",
-              "😭",
-              "🙌",
-              "👍",
-              "👎",
-              "❤️",
-              "💙",
-              "🔥",
-              "🎉",
-              "✨",
-              "💯",
-              "🙏",
-              "👋",
-              "🤝",
-              "✅",
-              "🚀",
-              "💬",
-            ].map((emoji) => (
-              <button
-                key={emoji}
-                aria-label={emoji}
-                onClick={() => insertEmoji(emoji)}
-              >
-                {emoji}
-              </button>
-            ))}
-          </div>
+          <MediaShelf
+            chat={chat_id}
+            editing={!!editing}
+            insert={insertEmoji}
+            close={() => toggleEmoji(false)}
+            title={mt("Выбор эмодзи")}
+          />
         )}
         {!editing && !text.trim() && <Voice chat={chat_id} />}
         {(editing || text.trim()) && (

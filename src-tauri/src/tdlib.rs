@@ -122,7 +122,9 @@ pub fn run(
         &s,
         false,
     );
-    let mut voices = std::collections::HashMap::new();
+    let mut voices: std::collections::HashMap<i64, Box<dyn std::any::Any>> =
+        std::collections::HashMap::new();
+    let mut shelf = crate::media_input::Shelf::default();
     let mut seq = 0i64;
     let mut ready = false;
     let mut proxy_initialized = false;
@@ -288,7 +290,78 @@ pub fn run(
                         &s,
                         false,
                     );
-                    voices.insert(-seq, file);
+                    voices.insert(-seq, Box::new(file));
+                }
+                "pasteAttachment" => {
+                    use base64::{engine::general_purpose::STANDARD, Engine};
+                    let stage = || -> Result<(tempfile::TempDir, Json), &'static str> {
+                        let data = STANDARD
+                            .decode(q["data"].as_str().unwrap_or(""))
+                            .map_err(|_| "Некорректные данные")?;
+                        if data.is_empty() || data.len() > crate::media_input::MAX_BYTES {
+                            return Err("Файл пустой или больше 16 МБ");
+                        }
+                        let photo = flag(&q, "photo");
+                        let original = q["name"]
+                            .as_str()
+                            .filter(|s| crate::media_input::safe_name(s))
+                            .ok_or("Недопустимое имя файла")?;
+                        let name = if photo {
+                            if data.len() > 10 * 1024 * 1024 {
+                                return Err("Фотография больше 10 МБ. Отправьте её как файл");
+                            }
+                            format!(
+                                "photo.{}",
+                                crate::media_input::image_format(&data)
+                                    .ok_or("Выберите JPEG, PNG или WebP")?
+                            )
+                        } else {
+                            original.to_owned()
+                        };
+                        let dir = tempfile::Builder::new()
+                            .prefix("ng-attach-")
+                            .tempdir_in(&root)
+                            .map_err(|_| "Не удалось подготовить вложение")?;
+                        let path = dir.path().join(name);
+                        std::fs::write(&path, data).map_err(|_| "Не удалось сохранить вложение")?;
+                        Ok((dir, crate::media_input::local(&path, photo)))
+                    };
+                    match stage() {
+                        Ok((dir, content)) => {
+                            seq += 1;
+                            let mut extra = q["@extra"].clone();
+                            extra["voice"] = json!(seq);
+                            push(
+                                json!({"@type":"sendMessage","chat_id":q["chat_id"],"input_message_content":content,"@extra":extra}),
+                                &s,
+                                false,
+                            );
+                            voices.insert(-seq, Box::new(dir));
+                        }
+                        Err(msg) => {
+                            tx.send(json!({"@type":"error","message":msg,"@extra":q["@extra"]}))?
+                        }
+                    }
+                }
+                "getStickerSet" => {
+                    if shelf.has_pack(q["set_id"].as_str().unwrap_or("")) {
+                        push(q, &s, false);
+                    } else {
+                        tx.send(json!({"@type":"error","message":"Набор стикеров недоступен","@extra":q["@extra"]}))?;
+                    }
+                }
+                "sendShelfItem" => {
+                    if let Some(content) =
+                        shelf.content(q["kind"].as_str().unwrap_or(""), id(&q["file_id"]))
+                    {
+                        push(
+                            json!({"@type":"sendMessage","chat_id":q["chat_id"],"input_message_content":content,"@extra":q["@extra"]}),
+                            &s,
+                            false,
+                        );
+                    } else {
+                        tx.send(json!({"@type":"error","message":"Элемент больше не доступен. Обновите список.","@extra":q["@extra"]}))?;
+                    }
                 }
                 "attach" if flag(&q, "photo") => {
                     photo_picker::choose(app, &session, id(&q["chat_id"]), ticket)
@@ -304,12 +377,7 @@ pub fn run(
                         if g.check_epoch(&picker_session,ticket).is_err() { return; }
                         let Some(p) = path.and_then(|p|p.into_path().ok()) else {return};
                         let Ok(p)=crate::security::attachment(&g.base,&p) else {drop(g); let _=picker_session.failure(&handle,"Нельзя отправить файл приложения или сессии");return;};
-                        let file=json!({"@type":"inputFileLocal","path":p});
-                        let content=if flag(&q,"photo"){
-                            json!({"@type":"inputMessagePhoto","photo":file})
-                        }else{
-                            json!({"@type":"inputMessageDocument","document":file})
-                        };
+                        let content=crate::media_input::local(&p,false);
                         let _=addr.send(json!({"@type":"sendMessage","@gateEpoch":ticket,"chat_id":q["chat_id"],"input_message_content":content}));
                     });
                 }
@@ -344,6 +412,14 @@ pub fn run(
                 | "getStorageStatisticsFast"
                 | "cancelDownloadFile"
                 | "getChatFolder"
+                | "getBasicGroup"
+                | "getSupergroup"
+                | "getBasicGroupFullInfo"
+                | "getSupergroupFullInfo"
+                | "getInstalledStickerSets"
+                | "getUserFullInfo"
+                | "getRecentStickers"
+                | "getSavedAnimations"
                 | "getUser" => push(q, &s, false),
                 _ => (),
             }
@@ -504,6 +580,13 @@ pub fn run(
                 }
             }
             files.observe(&v, Instant::now());
+            app.state::<crate::playback::Registry>()
+                .lock()
+                .unwrap()
+                .observe(&v);
+        }
+        if v["@extra"]["lookup"].is_string() {
+            shelf.observe(&v);
         }
         if let Some(n) = v["@extra"]["voice"].as_i64() {
             if let Some(file) = voices.remove(&-n) {

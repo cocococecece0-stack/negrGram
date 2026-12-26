@@ -14,6 +14,8 @@ import {
   AlertCircle,
   Pencil,
 } from "lucide-react";
+import { openProfile } from "../../components/ProfilePanel";
+import { useClientLabels } from "../../components/clientLabels";
 import { Avatar, time } from "../../components/ChatList";
 import {
   get,
@@ -50,6 +52,13 @@ export const Bubble = memo(function Bubble({
   onMenu: (t: Tool) => void;
 }) {
   const mt = useMessageText();
+  const label = useClientLabels();
+  const showProfile = () =>
+    m.sender_id?.user_id
+      ? openProfile("user", m.sender_id.user_id)
+      : m.sender_id?.chat_id
+        ? openProfile("chat", m.sender_id.chat_id)
+        : undefined;
   const highlighted = useApp((s) => s.highlight === m.id);
   const seen = useApp(
     (s) =>
@@ -122,8 +131,16 @@ export const Bubble = memo(function Bubble({
         </button>
       )}
       {showAvatar && (
-        <div className="message-avatar" aria-hidden>
-          {!next && <Avatar chat={sender} interactive={false} />}
+        <div className="message-avatar">
+          {!next && (
+            <button
+              className="sender-profile"
+              title={label("profile")}
+              onClick={showProfile}
+            >
+              <Avatar chat={sender} interactive={false} />
+            </button>
+          )}
         </div>
       )}
       <div
@@ -137,7 +154,11 @@ export const Bubble = memo(function Bubble({
         }
       >
         {!m.is_outgoing && !previous && (user || channel) && (
-          <strong>{user || channel}</strong>
+          <strong>
+            <button className="sender-name" onClick={showProfile}>
+              {user || channel}
+            </button>
+          </strong>
         )}
         {m.forward_info && (
           <p>

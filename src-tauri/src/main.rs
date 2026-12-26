@@ -4,8 +4,10 @@ mod avatars;
 mod export_source;
 mod ipc;
 mod logout;
+mod media_input;
 mod message_actions;
 mod models;
+mod playback;
 mod portable;
 mod privacy_settings;
 mod proxy;
@@ -167,6 +169,7 @@ fn main() {
             let media = avatars::media_root(&base, gate.session.slot)?;
             app.asset_protocol_scope().allow_directory(media, true)?;
             app.manage(avatars::Registry::default());
+            app.manage(playback::Registry::default());
             app.manage(export_source::Registry::default());
             app.manage(Mutex::new(gate));
             security::watch(app.handle().clone());
@@ -249,6 +252,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             vault::archived_media,
             avatars::avatar_data,
+            playback::playback_bytes,
             logout::logout,
             startup::startup,
             updates::open_releases,

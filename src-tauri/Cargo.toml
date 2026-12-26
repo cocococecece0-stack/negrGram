@@ -1,6 +1,6 @@
 [package]
 name="negrgram"
-version="1.4.2"
+version="1.4.3"
 edition="2021"
 [build-dependencies]
 tauri-build="2"

@@ -10,12 +10,15 @@ import {
   Users,
   Focus,
   UserRound,
+  CircleUserRound,
   Folder,
 } from "lucide-react";
 import { LiquidGlassPanel } from "../glass/LiquidGlassPanel";
 import { Accounts, ArchiveButton } from "../components/DesktopTools";
 import { inFolder } from "../components/chatPresentation";
 import { load, protect, set, td, useAppStore } from "../store/useAppStore";
+import { openProfile } from "../components/ProfilePanel";
+import { useClientLabels } from "../components/clientLabels";
 import { useText } from "./useText";
 import { ids, visibleChat } from "./model";
 
@@ -40,6 +43,7 @@ export default function Rail() {
     enabled = useAppStore((s) => s.security.enabled),
     me = useAppStore((s) => s.me),
     opts = useAppStore((s) => s.settings);
+  const label = useClientLabels();
   const allowed = ids(opts.focusAllowed);
   const counts = Object.values(chats).filter(
     (c) => c.unread_count > 0 && visibleChat(c.id, opts.focusMode, allowed),
@@ -51,6 +55,14 @@ export default function Rail() {
       className={"rail" + (opts.railSide === "right" ? " right-rail" : "")}
       aria-label={t("section")}
     >
+      <button
+        className="own-profile"
+        title={label("me")}
+        onClick={() => openProfile("me")}
+      >
+        <CircleUserRound size={21} />
+        <span>{label("profile")}</span>
+      </button>
       {folderSpec.map(([key, title, Icon]) => {
         const n = counts.filter((c) => inFolder(c, key, folders, users)).length;
         return (

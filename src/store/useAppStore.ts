@@ -1,3 +1,4 @@
+import { resolveLookup, cancelLookups } from "./lookup";
 import { consumeProxyResult, cancelProxyRequests } from "../features/proxy/transport";
 import { presentEvent, placeholder, ephemeral } from "../features/messages/presentationPolicy";
 import { exportableChat, exportableMessage } from "./exportPrivacy";
@@ -434,7 +435,7 @@ function event(v: TD) {
     return;
   }
   v = presentEvent(v);
-  if (resolveAction(v)) return;
+  if (resolveLookup(v) || resolveAction(v)) return;
   const k = v["@type"],
     s = get(),
     c = v.chat_id,
@@ -782,7 +783,7 @@ function event(v: TD) {
   }
 }
 useAppStore.subscribe((s,p)=>{if(s.split&&(s.security.locked||s.switching!==null||s.current===s.split.chat||s.security.generation!==p.security.generation))set({split:null});});
-useAppStore.subscribe((s, p) => { if ((s.security.locked && !p.security.locked) || s.security.generation !== p.security.generation || s.switching !== p.switching) { cancelActions(); cancelProxyRequests(); } });
+useAppStore.subscribe((s, p) => { if ((s.security.locked && !p.security.locked) || s.security.generation !== p.security.generation || s.switching !== p.switching) { cancelActions(); cancelProxyRequests(); cancelLookups(); } });
 let started = false;
 async function start(session: Session) {
   if (started) return;

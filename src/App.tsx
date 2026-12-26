@@ -50,8 +50,12 @@ import { useText } from "./workspace/useText";
 import { lang } from "./workspace/locale";
 import { qualityOf } from "./glass/palette";
 import { profileActive } from "./privacy/profile";
+import ProfilePanel, { openProfile } from "./components/ProfilePanel";
+import { useClientLabels } from "./components/clientLabels";
+import { useDialogFocus } from "./components/useDialogFocus";
 import "./index.css";
 import "./workspace/workspace.css";
+import "./components/client-polish.css";
 const InterfaceCustomizer = lazy(
   () => import("./components/InterfaceCustomizer"),
 );
@@ -91,15 +95,32 @@ function Modal() {
   const language = useApp((s) => s.settings.language);
   const modal = useApp((s) => s.modal),
     history = useApp((s) => s.history);
+  const label = useClientLabels();
+  const overlay = useRef<HTMLDivElement>(null);
+  useDialogFocus(overlay, modal);
   if (!modal) return null;
   return (
-    <div className="overlay" onMouseDown={() => set({ modal: "" })}>
+    <div
+      className="overlay app-overlay"
+      ref={overlay}
+      onMouseDown={() => set({ modal: "" })}
+    >
       <LiquidGlassPanel
         as="section"
-        className={"panel " + modal}
+        role="dialog"
+        aria-modal="true"
+        aria-label={modal.startsWith("profile/") ? label("profile") : undefined}
+        className={
+          "panel " + (modal.startsWith("profile/") ? "profile" : modal)
+        }
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <button className="float-right" onClick={() => set({ modal: "" })}>
+        <button
+          className="float-right"
+          title={label("close")}
+          aria-label={label("close")}
+          onClick={() => set({ modal: "" })}
+        >
           <X />
         </button>
         <Suspense
@@ -113,7 +134,9 @@ function Modal() {
             </p>
           }
         >
-          {modal === "timeline" ? (
+          {modal.startsWith("profile/") ? (
+            <ProfilePanel key={modal} route={modal} />
+          ) : modal === "timeline" ? (
             <Timeline />
           ) : modal === "export" ? (
             <Export />
@@ -151,6 +174,7 @@ function Desktop() {
   const t = useText(),
     opts = useApp((s) => s.settings);
   useKeys();
+  const label = useClientLabels();
   const media = useApp((s) => s.mediaId);
   const splitOpen = useApp((s) => !!s.split);
   const find = useApp((s) => s.find);
@@ -192,6 +216,17 @@ function Desktop() {
   return (
     <main
       className="desktop"
+      onContextMenu={(e) => {
+        const el = e.target instanceof Element ? e.target : null;
+        // Keep native editing/selection and media menus, not the host reload/print menu.
+        if (
+          !el?.closest(
+            "input,textarea,[contenteditable=true],audio,video,a[href]",
+          ) &&
+          !window.getSelection()?.toString()
+        )
+          e.preventDefault();
+      }}
       style={
         {
           "--sidebar-width": width + "px",
@@ -260,8 +295,12 @@ function Desktop() {
       <section className="chat">
         <LiquidGlassPanel as="header">
           {c && (
-            <>
-              <Avatar chat={c} />
+            <button
+              className="header-profile"
+              title={label("profile")}
+              onClick={() => openProfile("chat", c.id)}
+            >
+              <Avatar chat={c} interactive={false} />
               <div className="truncate">
                 <div className="header-title">
                   <b className="truncate">{c.title}</b>
@@ -290,7 +329,7 @@ function Desktop() {
                   {status}
                 </p>
               </div>
-            </>
+            </button>
           )}
           {!c && <div className="header-placeholder">{t("messages")}</div>}
           <HeaderTools />

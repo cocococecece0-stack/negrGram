@@ -40,7 +40,7 @@ fn extra(v: &Json) -> bool {
                 && o.iter().all(|(k, v)| match k.as_str() {
                     "chat_id" => v.is_i64(),
                     "context" => v.is_boolean(),
-                    "sent" | "edit" | "auth" | "find" | "exportId" | "msgAction"
+                    "sent" | "edit" | "auth" | "find" | "exportId" | "msgAction" | "lookup"
                     | "actionToken" | "contacts" | "openCommand" | "action" => short(v, 128),
                     _ => false,
                 })
@@ -87,6 +87,50 @@ pub fn validated(mut q: Json) -> Result<Json, String> {
             return Ok(
                 json!({"@type":"voice","audio":q["audio"],"chat_id":q["chat_id"],"duration":q["duration"]}),
             );
+        }
+        "pasteAttachment" => {
+            let ok = q["chat_id"]
+                .as_i64()
+                .is_some_and(|n| n != 0 && n.unsigned_abs() <= 9_007_199_254_740_991)
+                && q["name"]
+                    .as_str()
+                    .is_some_and(crate::media_input::safe_name)
+                && q["photo"].is_boolean()
+                && short(&q["data"], crate::media_input::MAX_BYTES.div_ceil(3) * 4)
+                && !q["data"].as_str().unwrap_or("").is_empty();
+            if !ok
+                || !q["@extra"]["lookup"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty() && s.len() <= 64)
+            {
+                return Err(BAD.into());
+            }
+            return Ok(
+                json!({"@type":k,"chat_id":q["chat_id"],"name":q["name"],"photo":q["photo"],"data":q["data"],"@extra":q["@extra"]}),
+            );
+        }
+        "sendShelfItem" => {
+            matches!(q["kind"].as_str(), Some("sticker" | "animation"))
+                && int(&q["file_id"], 1, i32::MAX as i64)
+                && q["chat_id"].as_i64().is_some_and(|n| n != 0)
+        }
+        "getUserFullInfo" => int(&q["user_id"], 1, 9_007_199_254_740_991),
+        "getBasicGroup" | "getBasicGroupFullInfo" => {
+            int(&q["basic_group_id"], 1, 9_007_199_254_740_991)
+        }
+        "getSupergroup" | "getSupergroupFullInfo" => {
+            int(&q["supergroup_id"], 1, 9_007_199_254_740_991)
+        }
+        "getInstalledStickerSets" => {
+            return Ok(
+                json!({"@type":k,"sticker_type":{"@type":"stickerTypeRegular"},"@extra":q["@extra"]}),
+            )
+        }
+        "getStickerSet" => q["set_id"]
+            .as_str()
+            .is_some_and(|s| s.parse::<i64>().is_ok_and(|v| v > 0)),
+        "getRecentStickers" | "getSavedAnimations" => {
+            return Ok(json!({"@type":k,"is_attached":false,"@extra":q["@extra"]}))
         }
         "attach" => {
             q["chat_id"].as_i64().is_some_and(|i| i != 0)

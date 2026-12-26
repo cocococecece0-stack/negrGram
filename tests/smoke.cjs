@@ -28,6 +28,8 @@ const { chromium } = require("playwright");
       process.exitCode = 1;
     });
     await require("./tdlib-fixture.cjs")(context);
+    if (process.env.UI_SUITE === "client")
+      return await require("./client-hotfix-ui.cjs")(context);
     if (process.env.UI_SUITE === "layout")
       return await require("./layout-ui.cjs")(context);
     if (process.env.UI_SUITE === "proxy")
@@ -49,6 +51,7 @@ const { chromium } = require("playwright");
     await require("./media-ui.cjs")(context);
     await require("./layout-ui.cjs")(context);
     if (!process.env.UI_SUITE) {
+      await require("./client-hotfix-ui.cjs")(context);
       await require("./proxy-ui.cjs")(context);
       await require("./messages-ui.cjs")(context);
       await require("./workspace-ui.cjs")(context);

@@ -2309,7 +2309,7 @@ dependencies = [
 
 [[package]]
 name = "negrgram"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "aes-gcm",
  "argon2",

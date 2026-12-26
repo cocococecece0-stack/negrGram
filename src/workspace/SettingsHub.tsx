@@ -8,6 +8,8 @@ import {
 } from "../components/PrivacyArchiveSettings";
 import { ProxySettingsButton } from "../features/proxy/ProxySettings";
 import { SecuritySettings, Accounts } from "../components/DesktopTools";
+import { openProfile } from "../components/ProfilePanel";
+import { useClientLabels } from "../components/clientLabels";
 import { useText } from "./useText";
 import { normalized } from "./model";
 import type { TextKey } from "./locale";
@@ -16,6 +18,7 @@ export default function SettingsHub() {
     s = useAppStore((x) => x.settings),
     [q, find] = useState("");
   const search = normalized(q);
+  const label = useClientLabels();
   const visit = (modal: string, key: TextKey) => (
     <button className="ws-section-link" onClick={() => set({ modal })}>
       {t(key)}
@@ -101,13 +104,22 @@ export default function SettingsHub() {
     },
     {
       key: "proxySettings",
-      words: "прокси проксі сеть мережа подключение соединение connection network proxy MTProto SOCKS5",
+      words:
+        "прокси проксі сеть мережа подключение соединение connection network proxy MTProto SOCKS5",
       content: <ProxySettingsButton />,
     },
     {
       key: "account",
       words: "profiles профили аккаунты облікові записи сессии",
-      content: <Accounts />,
+      content: (
+        <>
+          <button className="ws-section-link" onClick={() => openProfile("me")}>
+            {label("me")}
+            <ArrowUpRight size={15} />
+          </button>
+          <Accounts />
+        </>
+      ),
     },
     {
       key: "shortcuts",

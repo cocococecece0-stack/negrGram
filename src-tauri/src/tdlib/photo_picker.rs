@@ -20,9 +20,7 @@ fn payload(chat: i64, paths: Vec<PathBuf>) -> Result<Json, &'static str> {
         if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
             return Err("Выберите фотографии JPEG, PNG или WebP");
         }
-        contents.push(
-            json!({"@type":"inputMessagePhoto","photo":{"@type":"inputFileLocal","path":path}}),
-        );
+        contents.push(crate::media_input::local(&path, true));
     }
     Ok(if contents.len() == 1 {
         json!({"@type":"sendMessage","chat_id":chat,"input_message_content":contents[0]})

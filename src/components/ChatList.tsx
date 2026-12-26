@@ -333,9 +333,9 @@ export default function ChatList() {
         {[
           "Все",
           "Непрочитанные",
-          ...folders.map((f) => String(f.id)),
-          "Группы",
-          "Каналы",
+          ...(prefs.railHidden
+            ? [...folders.map((f) => String(f.id)), "Группы", "Каналы"]
+            : []),
         ].map((k) => {
           const f = folders.find((x) => String(x.id) === k);
           const count = unreadChats(Object.values(chats), k, folders);

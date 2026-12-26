@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { td, TD, get, useAppStore as useApp } from "./useAppStore";
+import { displayPath, privateMediaPath, mediaMime } from "./mediaFormat";
 import { completedPath } from "./mediaFiles";
 import { sessionOf, sameSession, type Session } from "./session";
 
@@ -21,12 +22,13 @@ function source(path: string) {
   try {
     // Tauri chooses asset:// or http(s)://asset.localhost according to the
     // platform. Never construct these URLs by hand or expose a file:// URL.
-    return convertFileSrc(path);
+    const native=displayPath(path);
+    return native ? convertFileSrc(native) : "";
   } catch {
     return "";
   }
 }
-async function media(url: string, cacheKey: string, session: Session) {
+async function media(url: string, cacheKey: string, session: Session, fileId:number, secure:boolean, hint:string) {
   const hit = cache.get(cacheKey);
   if (hit) {
     cache.delete(cacheKey);
@@ -35,10 +37,23 @@ async function media(url: string, cacheKey: string, session: Session) {
   }
   let job = pending.get(cacheKey);
   if (!job) {
-    job = fetch(url)
-      .then(async (response) => {
-        if (!response.ok) throw Error(response.statusText);
-        const blob = await response.blob();
+    job = (async()=>{
+        let raw:Blob;
+        try {
+          if (secure) throw Error("TDLib secure cache");
+          const response=await fetch(url);
+          if(!response.ok) throw Error(response.statusText);
+          raw=await response.blob();
+          if(!raw.size)throw Error("Пустой ответ");
+        } catch(e) {
+          if(!activeSession(session))throw e;
+          const bytes=await invoke<ArrayBuffer>("playback_bytes",{session,fileId});
+          if(!bytes?.byteLength)throw e;
+          raw=new Blob([bytes]);
+        }
+        const head=new Uint8Array(await raw.slice(0,32).arrayBuffer());
+        const mime=mediaMime(head,hint || raw.type);
+        const blob=raw.slice(0,raw.size,mime);
         if (blob.size <= budget && activeSession(session)) {
           cache.set(cacheKey, blob);
           used += blob.size;
@@ -49,7 +64,7 @@ async function media(url: string, cacheKey: string, session: Session) {
           }
         }
         return blob;
-      })
+      })()
       .finally(() => pending.delete(cacheKey));
     pending.set(cacheKey, job);
   }
@@ -71,7 +86,7 @@ function useSource(f?: TD) {
       : "";
   return { path, key, session };
 }
-export function useMedia(f?: TD, auto = true) {
+export function useMedia(f?: TD, auto = true, hint = "") {
   const { path, key, session } = useSource(f);
   const [entry, setEntry] = useState({ url: "", key: "" });
   const requestDownload = !path && auto;
@@ -86,11 +101,12 @@ export function useMedia(f?: TD, auto = true) {
       object = "";
     const url = source(path);
     if (!url) return;
-    if (Math.max(f?.size || 0, f?.expected_size || 0) > 5 * 1024 * 1024) {
+    const secure=privateMediaPath(path);
+    if (!secure && Math.max(f?.size || 0, f?.expected_size || 0) > (hint ? 16 : 5) * 1024 * 1024) {
       setEntry({ url, key });
       return;
     }
-    media(url, key, session)
+    media(url, key, session, f!.id, secure, hint)
       .then((blob) => {
         if (active && activeSession(session)) {
           object = URL.createObjectURL(blob);
@@ -109,7 +125,7 @@ export function useMedia(f?: TD, auto = true) {
         else URL.revokeObjectURL(object);
       }
     };
-  }, [key, requestDownload]);
+  }, [key, requestDownload, hint]);
   return key && entry.key === key ? entry.url : "";
 }
 
@@ -161,7 +177,7 @@ export function useAvatar(f?: TD) {
   const [failedAsset, failAsset] = useState("");
   const [failedData, failData] = useState("");
   const [fallback, setFallback] = useState({ key: "", url: "" });
-  const primary = key && path && failedAsset !== key ? source(path) : "";
+  const primary = key && path && !privateMediaPath(path) && failedAsset !== key ? source(path) : "";
   useEffect(() => {
     if (!key || !session || primary || knownIncomplete || !f?.id) return;
     let active = true;

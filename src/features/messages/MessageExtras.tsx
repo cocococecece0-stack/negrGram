@@ -1,7 +1,7 @@
 import { useMessageText } from "./useMessageText";
 import { pollView } from "./poll";
 import { useEffect, useState, useRef } from "react";
-import { Check, Download } from "lucide-react";
+import { Check, Download, Play, Pause } from "lucide-react";
 import { td, type TD, useAppStore as useApp } from "../../store/useAppStore";
 import { useMedia } from "../../store/media";
 import { miniThumbnail } from "../../store/mediaFiles";
@@ -180,9 +180,26 @@ export function StickerOrAnimation({ m }: { m: TD }) {
   const tgs = st?.format?.["@type"] === "stickerFormatTgs";
   const f = tgs ? st.thumbnail?.file : st?.sticker || a?.animation || au?.audio;
   const thumb = useMedia((st || a || au)?.thumbnail?.file, true);
+  const gif =
+    !!a && (a.mime_type === "image/gif" || /\.gif$/i.test(a.file_name || ""));
+  const [gifOverride, setGif] = useState<boolean | null>(null);
   const available = useMedia(
     f,
-    !!st && (f?.size || f?.expected_size || 0) < 1024 * 1024,
+    !m.deleted_at &&
+      (!!st || (!!a && !lite)) &&
+      Math.max(f?.size || 0, f?.expected_size || 0) <=
+        (st ? 1024 * 1024 : 3 * 1024 * 1024),
+    tgs
+      ? undefined
+      : gif
+        ? "image/gif"
+        : a
+          ? "video/mp4"
+          : st
+            ? st.format?.["@type"] === "stickerFormatWebm"
+              ? "video/webm"
+              : "image/webp"
+            : undefined,
   );
   const preview = thumb || miniThumbnail((a || au)?.minithumbnail);
   const motion =
@@ -217,6 +234,25 @@ export function StickerOrAnimation({ m }: { m: TD }) {
         />
       </div>
     );
+  if (available && gif) {
+    const playing = gifOverride ?? (!lite && !motion);
+    return (
+      <button
+        className="inline-gif"
+        aria-label={playing ? mt("Пауза") : mt("Воспроизвести")}
+        onClick={() => setGif(!playing)}
+      >
+        {(playing || preview) && (
+          <img
+            className="message-animation"
+            alt="GIF"
+            src={playing ? available : preview}
+          />
+        )}
+        <span>{playing ? <Pause size={13} /> : <Play size={13} />} GIF</span>
+      </button>
+    );
+  }
   if (available && (a || st))
     return (
       <video
